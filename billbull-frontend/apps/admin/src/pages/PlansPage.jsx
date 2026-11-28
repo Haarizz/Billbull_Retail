@@ -5,6 +5,7 @@ import { hasRole } from '../auth/roles';
 import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Spinner, Table, Textarea } from '../ui/kit';
 import { toOptionalInt } from '../ui/format';
 import { useLoad } from '../ui/useLoad';
+import { Layers } from 'lucide-react';
 
 const blank = { code: '', name: '', description: '', modules: [], maxUsers: '', maxBranches: '', maxTerminalsPerBranch: '', monthlyPrice: '', currency: 'AED', active: true };
 
@@ -37,7 +38,7 @@ export default function PlansPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Plans" subtitle="What each subscription includes. Editing a plan re-pushes every client on it."
+      <PageHeader icon={Layers} title="Plans" subtitle="What each subscription includes. Editing a plan re-pushes every client on it."
         actions={owner && <Button variant="accent" onClick={() => { setFormError(''); setEditing({ ...blank }); }}>New plan</Button>} />
       <Alert>{error}</Alert>
       <Card>

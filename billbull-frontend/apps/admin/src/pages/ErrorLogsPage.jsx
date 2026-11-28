@@ -10,6 +10,7 @@ import {
   DEFAULT_FILTERS, SEVERITIES, SOURCES, STATUSES, WINDOWS, filtersToParams, shownMessage, sourceLabel,
 } from './errors/errorLogic';
 import { ErrorStatusBadge, SeverityBadge, Tag } from './errors/errorUi';
+import { Bug, AlertTriangle, Flame, Activity, RotateCcw, Building2 } from 'lucide-react';
 
 /**
  * Error logs across all clients, or one client's when `tenantId` is given (the client's Errors tab).
@@ -91,6 +92,7 @@ export default function ErrorLogsPage({ tenantId, embedded = false }) {
     <div className="space-y-4">
       {!embedded && (
         <PageHeader
+          icon={Bug}
           title="Error logs"
           subtitle="Faults from every client — what broke, what it means for their business, and what to do."
           actions={(
@@ -121,12 +123,12 @@ export default function ErrorLogsPage({ tenantId, embedded = false }) {
 
       {s && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label="Open faults" value={s.openFaults} tone={s.openFaults ? 'amber' : 'green'} />
-          <Stat label="Open critical" value={s.openCritical} tone={s.openCritical ? 'red' : 'green'} />
-          <Stat label="Fault occurrences (24 h)" value={s.faultEvents24h} />
+          <Stat icon={AlertTriangle} hint="Open or acknowledged, last 7 days" label="Open faults" value={s.openFaults} tone={s.openFaults ? 'amber' : 'green'} />
+          <Stat icon={Flame} hint="Critical faults still open" label="Open critical" value={s.openCritical} tone={s.openCritical ? 'red' : 'green'} />
+          <Stat icon={Activity} hint="Every time a fault happened" label="Fault occurrences (24 h)" value={s.faultEvents24h} />
           {tenantId
-            ? <Stat label="Regressed" value={s.regressed} tone={s.regressed ? 'red' : undefined} />
-            : <Stat label="Clients affected (24 h)" value={s.clientsAffected24h} tone={s.clientsAffected24h ? 'amber' : 'green'} />}
+            ? <Stat icon={RotateCcw} hint="Came back after being resolved" label="Regressed" value={s.regressed} tone={s.regressed ? 'red' : undefined} />
+            : <Stat icon={Building2} hint="Clients with a fault, last 24 h" label="Clients affected (24 h)" value={s.clientsAffected24h} tone={s.clientsAffected24h ? 'amber' : 'green'} />}
         </div>
       )}
 

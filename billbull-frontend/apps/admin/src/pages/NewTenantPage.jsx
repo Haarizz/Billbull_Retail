@@ -4,6 +4,7 @@ import { errorMessage, platformApi } from '../api/client';
 import { Alert, Card, PageHeader, SecretOnce } from '../ui/kit';
 import { useLoad } from '../ui/useLoad';
 import TenantForm from './TenantForm';
+import { Building2 } from 'lucide-react';
 
 export default function NewTenantPage() {
   const navigate = useNavigate();
@@ -26,7 +27,7 @@ export default function NewTenantPage() {
 
   return (
     <div className="max-w-4xl space-y-4">
-      <PageHeader title="New client" subtitle="Registers the client. Server setup follows the generated provisioning kit." />
+      <PageHeader icon={Building2} title="New client" subtitle="Registers the client. Server setup follows the generated provisioning kit." />
       <Alert>{error}</Alert>
       <Card><TenantForm creating plans={plans} busy={busy} onSubmit={submit} onCancel={() => navigate('/tenants')} /></Card>
       {created && (

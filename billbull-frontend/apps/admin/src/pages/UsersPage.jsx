@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, SecretOnce, Select, Spinner, Table } from '../ui/kit';
 import { fmtDate } from '../ui/format';
 import { useLoad } from '../ui/useLoad';
+import { Users } from 'lucide-react';
 
 const ROLES = [
   ['VIEWER', 'Viewer — read only'],
@@ -32,7 +33,7 @@ export default function UsersPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Platform users" subtitle="BillBull staff who can sign in here. Every one must use two-step sign-in."
+      <PageHeader icon={Users} title="Platform users" subtitle="BillBull staff who can sign in here. Every one must use two-step sign-in."
         actions={<Button variant="accent" onClick={() => setCreating({ email: '', fullName: '', role: 'VIEWER' })}>Add user</Button>} />
       <Alert>{error || notice}</Alert>
       <Card>

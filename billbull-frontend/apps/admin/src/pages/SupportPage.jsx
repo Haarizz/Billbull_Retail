@@ -5,6 +5,7 @@ import { hasRole } from '../auth/roles';
 import { Alert, Badge, Button, Card, PageHeader, Spinner, Table } from '../ui/kit';
 import { fmtDate } from '../ui/format';
 import { useLoad } from '../ui/useLoad';
+import { LifeBuoy } from 'lucide-react';
 
 export default function SupportPage() {
   const { user } = useAuth();
@@ -23,7 +24,7 @@ export default function SupportPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Support access" subtitle="Every time-boxed support sign-in, across all clients. Open a new one from the client's page." />
+      <PageHeader icon={LifeBuoy} title="Support access" subtitle="Every time-boxed support sign-in, across all clients. Open a new one from the client's page." />
       <Alert>{error}</Alert>
       <Card>
         {loading && !data ? <Spinner /> : (
