@@ -3,12 +3,13 @@ import { platformApi } from '../api/client';
 import { Alert, Badge, Button, Card, PageHeader, Spinner, Table } from '../ui/kit';
 import { fmtBytes, fmtDate, timeAgo } from '../ui/format';
 import { useLoad } from '../ui/useLoad';
+import { HardDrive } from 'lucide-react';
 
 export default function BackupsPage() {
   const { data, loading, error, reload } = useLoad(() => platformApi.backups(), []);
   return (
     <div className="space-y-4">
-      <PageHeader title="Backups"
+      <PageHeader icon={HardDrive} title="Backups"
         subtitle={`Reported by each server's backup script. A database backup older than ${data?.staleAfterHours ?? 26} hours is flagged.`}
         actions={<Button variant="secondary" onClick={reload}>Refresh</Button>} />
       <Alert>{error}</Alert>

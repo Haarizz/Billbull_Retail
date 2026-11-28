@@ -4,6 +4,7 @@ import { errorMessage, platformApi } from '../api/client';
 import { Alert, Button, Card, Input, PageHeader, Spinner, Table } from '../ui/kit';
 import { fmtDate } from '../ui/format';
 import { useLoad } from '../ui/useLoad';
+import { ScrollText } from 'lucide-react';
 
 export default function AuditPage() {
   const [filters, setFilters] = useState({ action: '', actor: '' });
@@ -25,7 +26,7 @@ export default function AuditPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Audit log" subtitle="Every action in the control plane. Append-only and hash-chained."
+      <PageHeader icon={ScrollText} title="Audit log" subtitle="Every action in the control plane. Append-only and hash-chained."
         actions={<Button variant="secondary" onClick={runVerify}>Verify integrity</Button>} />
       {verify && <Alert kind={verify.ok ? 'success' : 'error'}>{verify.ok ? `Intact: ${verify.checked} events checked.` : verify.message}</Alert>}
       <Alert>{error}</Alert>

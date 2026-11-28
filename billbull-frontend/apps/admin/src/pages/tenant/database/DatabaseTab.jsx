@@ -10,6 +10,7 @@ import TablesPanel from './TablesPanel';
 import OptimisePanel from './OptimisePanel';
 import ActivityPanel from './ActivityPanel';
 import BackupsPanel from './BackupsPanel';
+import { Database, Plug, Gauge, Table2 } from 'lucide-react';
 
 const SUB_TABS = [
   ['overview', 'Overview'],
@@ -94,12 +95,12 @@ function OverviewPanel({ state, onOpen }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Database size" value={fmtBytes(db.size_bytes)} />
-        <Stat label="Connections" value={`${fmtCount(conn.this_database)} / ${fmtCount(conn.max_connections)}`}
+        <Stat icon={Database} label="Database size" value={fmtBytes(db.size_bytes)} />
+        <Stat icon={Plug} label="Connections" value={`${fmtCount(conn.this_database)} / ${fmtCount(conn.max_connections)}`}
           tone={conn.max_connections && conn.server_total / conn.max_connections > 0.8 ? 'red' : undefined} />
-        <Stat label="Cache hit" value={stats.cache_hit_pct != null ? `${stats.cache_hit_pct}%` : '—'}
+        <Stat icon={Gauge} label="Cache hit" value={stats.cache_hit_pct != null ? `${stats.cache_hit_pct}%` : '—'}
           tone={stats.cache_hit_pct != null && stats.cache_hit_pct < 95 ? 'amber' : 'green'} />
-        <Stat label="Tables · indexes" value={`${fmtCount(obj.tables)} · ${fmtCount(obj.indexes)}`} />
+        <Stat icon={Table2} label="Tables · indexes" value={`${fmtCount(obj.tables)} · ${fmtCount(obj.indexes)}`} />
       </div>
 
       {errors.length > 0 && <Alert kind="warn">Some figures could not be read: {errors.map(([k, v]) => `${k}: ${v}`).join('; ')}</Alert>}

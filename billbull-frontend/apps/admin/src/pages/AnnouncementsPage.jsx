@@ -9,6 +9,7 @@ import { useLoad } from '../ui/useLoad';
 import {
   AUDIENCES, KINDS, PHASES, audienceLabel, draftFrom, draftProblem, draftToBody, emptyDraft, kindMeta, matches, summarize,
 } from './announcements/announcementLogic';
+import { Megaphone, Radio, Send, Eye, Building2 } from 'lucide-react';
 
 const PHASE_BADGE = {
   LIVE: { value: 'ACTIVE', label: 'Live' },
@@ -253,6 +254,7 @@ export default function AnnouncementsPage() {
   return (
     <div className="space-y-4">
       <PageHeader
+        icon={Megaphone}
         title="Announcements"
         subtitle="Tell every client, or chosen ones, about new features, updates or maintenance. It pops up once for each user the next time they open BillBull."
         actions={canEdit && (
@@ -263,10 +265,10 @@ export default function AnnouncementsPage() {
         )}
       />
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Live now" value={totals.live} tone={totals.live ? 'green' : undefined} />
-        <Stat label="Sent" value={totals.sent} />
-        <Stat label="Times seen" value={totals.seen} />
-        <Stat label="Active clients" value={activeClients} />
+        <Stat icon={Radio} hint="Showing to people who have not seen them" label="Live now" value={totals.live} tone={totals.live ? 'green' : undefined} />
+        <Stat icon={Send} hint="All announcements so far" label="Sent" value={totals.sent} />
+        <Stat icon={Eye} hint="Logins that have read one" label="Times seen" value={totals.seen} />
+        <Stat icon={Building2} hint="Reached by “every client”" label="Active clients" value={activeClients} />
       </div>
       <Alert>{error || actionError}</Alert>
       <Alert kind="success">{notice}</Alert>

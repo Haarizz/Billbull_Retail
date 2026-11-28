@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { errorMessage, platformApi } from '../api/client';
-import { Alert, Button, Card, PageHeader, Spinner } from '../ui/kit';
+import { Alert, Button, Card, PageHeader, Segmented, Spinner, Stat } from '../ui/kit';
 import { timeAgo } from '../ui/format';
 import {
   APP_LABEL,
@@ -19,6 +19,7 @@ import {
   sortClients,
   sparkPoints,
 } from './live/liveLogic';
+import { Activity, Cpu, MonitorSmartphone, Receipt, Store, Wallet } from 'lucide-react';
 
 const cx = (...c) => c.filter(Boolean).join(' ');
 
@@ -76,16 +77,8 @@ function AppIcon({ app, className = 'h-4 w-4' }) {
   );
 }
 
-function StatCard({ label, value, sub, tone, children }) {
-  const tones = { green: 'text-emerald-600', amber: 'text-amber-600', red: 'text-red-600' };
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</div>
-      <div className={cx('mt-1 text-2xl font-semibold tabular-nums text-slate-900', tones[tone])}>{value}</div>
-      {sub && <div className="mt-0.5 text-xs text-slate-500">{sub}</div>}
-      {children}
-    </div>
-  );
+function StatCard({ label, value, sub, tone, icon, children }) {
+  return <Stat label={label} value={value} hint={sub} tone={tone} icon={icon}>{children}</Stat>;
 }
 
 function Sparkline({ series, width = 96, height = 24, className }) {
@@ -300,6 +293,7 @@ export default function LiveClientsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        icon={Activity}
         title="Live clients"
         subtitle="Which clients have someone signed in right now, and on which devices. A device is online when it was active in the last 3 minutes."
         actions={(
@@ -316,15 +310,15 @@ export default function LiveClientsPage() {
       <Alert>{error}</Alert>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <StatCard label="Clients online" value={`${t.clientsOnline ?? 0} / ${t.clients ?? 0}`} sub="Clients with someone signed in now" tone={t.clientsOnline ? 'green' : undefined} />
-        <StatCard label="Devices online" value={t.devicesOnline ?? 0} sub={`${t.peopleOnline ?? 0} people · ${t.activeToday ?? 0} active today`}>
+        <StatCard icon={Store} label="Clients online" value={`${t.clientsOnline ?? 0} / ${t.clients ?? 0}`} sub="Clients with someone signed in now" tone={t.clientsOnline ? 'green' : undefined} />
+        <StatCard icon={MonitorSmartphone} label="Devices online" value={t.devicesOnline ?? 0} sub={`${t.peopleOnline ?? 0} people · ${t.activeToday ?? 0} active today`}>
           <div className="mt-2 flex flex-wrap gap-1">
             {Object.entries(apps).map(([k, v]) => <Pill key={k} className={APP_STYLE[k] || APP_STYLE.OTHER}>{APP_LABEL[k] || k} {v}</Pill>)}
           </div>
         </StatCard>
-        <StatCard label="POS tills online" value={`${t.terminalsOnline ?? 0} / ${t.terminalsTotal ?? 0}`} sub="Registered terminals with a heartbeat in the last 3 min" />
-        <StatCard label="Open till sessions" value={t.openPosSessions ?? 0} sub="Cash sessions open across all clients" />
-        <StatCard label="Invoices today" value={t.invoicesToday ?? 0} sub="Sales invoices created since midnight" />
+        <StatCard icon={Cpu} label="POS tills online" value={`${t.terminalsOnline ?? 0} / ${t.terminalsTotal ?? 0}`} sub="Registered terminals with a heartbeat in the last 3 min" />
+        <StatCard icon={Wallet} label="Open till sessions" value={t.openPosSessions ?? 0} sub="Cash sessions open across all clients" />
+        <StatCard icon={Receipt} label="Invoices today" value={t.invoicesToday ?? 0} sub="Sales invoices created since midnight" />
       </div>
 
       <Card title="Devices online, last 24 hours">
@@ -335,20 +329,11 @@ export default function LiveClientsPage() {
         title={<span className="flex items-center gap-2">Clients <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">{clients.length}</span></span>}
         actions={(
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-lg border border-slate-200 p-0.5" role="tablist">
-              {TABS.map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === tab.key}
-                  onClick={() => setView(tab.key)}
-                  className={cx('rounded-md px-2.5 py-1 text-xs font-medium', view === tab.key ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100')}
-                >
-                  {tab.label}{tab.key !== 'all' && counts[tab.key] > 0 ? ` ${counts[tab.key]}` : ''}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              options={TABS.map((tab) => ({ key: tab.key, label: tab.label, count: tab.key !== 'all' && counts[tab.key] > 0 ? counts[tab.key] : undefined }))}
+              value={view}
+              onChange={setView}
+            />
             <select value={sort} onChange={(e) => setSort(e.target.value)} className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" aria-label="Sort clients">
               {Object.entries(SORTS).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
             </select>
@@ -362,10 +347,10 @@ export default function LiveClientsPage() {
           </div>
         )}
       >
-        <div className="-m-4 overflow-x-auto">
+        <div className="-m-5 overflow-x-auto">
           <table className="min-w-full text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+              <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-[11px] uppercase tracking-wider text-slate-500">
                 <th className="w-8 px-3 py-2" />
                 <th className="px-3 py-2 font-medium">Client</th>
                 <th className="px-3 py-2 font-medium">Status</th>

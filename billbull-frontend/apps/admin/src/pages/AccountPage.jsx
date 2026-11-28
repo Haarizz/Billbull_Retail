@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { errorMessage, platformApi } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { Alert, Button, Card, Field, Input, PageHeader } from '../ui/kit';
+import { UserCog } from 'lucide-react';
 
 export default function AccountPage({ forced = false }) {
   const { user, refresh, signOut } = useAuth();
@@ -40,7 +41,7 @@ export default function AccountPage({ forced = false }) {
 
   return (
     <div className="max-w-xl">
-      <PageHeader title="Your account" subtitle={`${user?.email} · ${user?.role}`} />
+      <PageHeader icon={UserCog} title="Your account" subtitle={`${user?.email} · ${user?.role}`} />
       {forced && <div className="mb-4"><Alert kind="warn">Choose a new password before you continue. The one you signed in with was temporary.</Alert></div>}
       <Card title="Change password">
         <form onSubmit={change} className="space-y-4">

@@ -4,6 +4,7 @@ import { platformApi } from '../api/client';
 import { Alert, Card, Input, PageHeader, Spinner } from '../ui/kit';
 import { useLoad } from '../ui/useLoad';
 import { SeverityBadge, Tag } from './errors/errorUi';
+import { BookOpen } from 'lucide-react';
 
 /** Filters catalogue rules by free text across title, explanation, causes and actions. */
 export function filterRules(rules, query) {
@@ -25,6 +26,7 @@ export default function ErrorGuidePage() {
     <div className="space-y-4">
       <div className="text-sm"><Link to="/errors" className="text-slate-500 hover:text-slate-800">← Error logs</Link></div>
       <PageHeader
+        icon={BookOpen}
         title="Error guide"
         subtitle="Every kind of error BillBull recognises, in order of precedence: what it means, why it happens and who fixes it."
       />
