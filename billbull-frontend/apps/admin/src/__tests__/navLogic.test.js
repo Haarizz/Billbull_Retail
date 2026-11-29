@@ -4,7 +4,7 @@ import { hasRole } from '../auth/roles';
 
 describe('activeItem', () => {
   it('matches the dashboard only on the root path', () => {
-    expect(activeItem('/').label).toBe('Dashboard');
+    expect(activeItem('/').label).toBe('Home');
     expect(activeItem('/tenants').label).toBe('Clients');
   });
 
@@ -39,10 +39,10 @@ describe('visibleNav', () => {
 
   it('hides operator and owner pages from a viewer', () => {
     expect(labels('VIEWER')).not.toContain('Database console');
-    expect(labels('VIEWER')).not.toContain('Platform users');
+    expect(labels('VIEWER')).not.toContain('Team');
   });
 
   it('shows everything to an owner', () => {
-    expect(labels('OWNER')).toEqual(expect.arrayContaining(['Database console', 'Platform users', 'Dashboard']));
+    expect(labels('OWNER')).toEqual(expect.arrayContaining(['Database console', 'Team', 'Home']));
   });
 });

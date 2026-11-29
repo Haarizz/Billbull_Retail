@@ -52,7 +52,7 @@ nginx -t && systemctl reload nginx
 
 Open https://admin.billbull.app, sign in with the bootstrap email/password, scan the QR code into an
 authenticator app, then choose a new password. Remove `PLATFORM_BOOTSTRAP_*` from the env file and
-restart. Add the rest of the team under Platform users (each gets a one-time password and must set
+restart. Add the rest of the team under Team (each gets a one-time password and must set
 up MFA).
 
 ## 6. Connect the existing clients (one at a time)
@@ -70,7 +70,7 @@ Each tenant backend needs the build that contains the agent (migration V148).
    only if the registry code differs.
 3. Add the `location /api/platform/` block from the client's provisioning kit (allow-listed to the
    control plane's IP) to its nginx server block; `nginx -t && systemctl reload nginx`.
-4. Restart the client backend in a quiet hour. Then **Check health** → `UP`, and **Push state now**.
+4. Restart the client backend in a quiet hour. Then **Check health** → `UP`, and **Send settings now**.
 
 Until a client is pushed its behaviour is unchanged. Assigning a plan whose limits are lower than the
 client's current usage blocks only *new* users/branches/terminals.

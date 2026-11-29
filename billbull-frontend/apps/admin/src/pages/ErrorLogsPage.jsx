@@ -24,6 +24,7 @@ export default function ErrorLogsPage({ tenantId, embedded = false }) {
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState({ kind: '', text: '' });
   const [syncing, setSyncing] = useState(false);
+  const [moreFilters, setMoreFilters] = useState(false);
 
   const params = filtersToParams(filters, tenantId);
   const { data, loading, error, reload } = useLoad(() => platformApi.errors(params), [JSON.stringify(params)]);
@@ -52,6 +53,9 @@ export default function ErrorLogsPage({ tenantId, embedded = false }) {
   };
 
   const s = data?.summary;
+  // Hidden filters that differ from the default, so a closed panel never hides why rows are missing.
+  const hiddenActive = ['severity', 'category', 'source', 'sinceHours', 'includeBusinessRules']
+    .filter((k) => filters[k] !== DEFAULT_FILTERS[k]).length;
   const syncRows = (syncState || []).filter((r) => !tenantId || r.tenantId === Number(tenantId));
   const syncProblems = syncRows.filter((r) => r.lastStatus && r.lastStatus !== 'OK');
   const lastSync = syncRows.map((r) => r.lastSyncAt).filter(Boolean).sort().pop();
@@ -160,53 +164,58 @@ export default function ErrorLogsPage({ tenantId, embedded = false }) {
 
       <Card>
         <form
-          className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8"
+          className="flex flex-wrap items-center gap-2"
           onSubmit={(e) => { e.preventDefault(); set({ q: search }); }}
         >
-          <div className="col-span-2">
+          <div className="min-w-[16rem] flex-1">
             <Input placeholder="Search message, path, request ID…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search" />
           </div>
           {!tenantId && (
-            <Select value={filters.tenantFilter || ''} aria-label="Client" onChange={(e) => set({ tenantFilter: e.target.value })}>
+            <Select className="!w-auto" value={filters.tenantFilter || ''} aria-label="Client" onChange={(e) => set({ tenantFilter: e.target.value })}>
               <option value="">All clients</option>
               {(tenants || []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </Select>
           )}
-          <Select value={filters.severity} aria-label="Severity" onChange={(e) => set({ severity: e.target.value })}>
-            <option value="">Any severity</option>
-            {SEVERITIES.map((v) => <option key={v} value={v}>{v.charAt(0) + v.slice(1).toLowerCase()}</option>)}
-            <option value="CRITICAL,HIGH">Critical + high</option>
-          </Select>
-          <Select value={filters.status} aria-label="Status" onChange={(e) => set({ status: e.target.value })}>
+          <Select className="!w-auto" value={filters.status} aria-label="Status" onChange={(e) => set({ status: e.target.value })}>
             <option value="OPEN,ACKNOWLEDGED">Open + acknowledged</option>
             {STATUSES.map((v) => <option key={v} value={v}>{v.charAt(0) + v.slice(1).toLowerCase()}</option>)}
             <option value="">Any status</option>
           </Select>
-          <Select value={filters.category} aria-label="Category" onChange={(e) => set({ category: e.target.value })}>
+          <Button variant="secondary" aria-expanded={moreFilters} onClick={() => setMoreFilters((m) => !m)}>
+            {moreFilters ? 'Fewer filters' : 'More filters'}{hiddenActive ? ` (${hiddenActive} on)` : ''}
+          </Button>
+          {moreFilters && (
+            <div className="flex w-full flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+              <Select className="!w-auto" value={filters.severity} aria-label="Severity" onChange={(e) => set({ severity: e.target.value })}>
+            <option value="">Any severity</option>
+            {SEVERITIES.map((v) => <option key={v} value={v}>{v.charAt(0) + v.slice(1).toLowerCase()}</option>)}
+            <option value="CRITICAL,HIGH">Critical + high</option>
+          </Select>
+              <Select className="!w-auto" value={filters.category} aria-label="Category" onChange={(e) => set({ category: e.target.value })}>
             <option value="">Any kind</option>
             {(catalog?.categories || []).map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
           </Select>
-          <Select value={filters.source} aria-label="Source" onChange={(e) => set({ source: e.target.value })}>
+              <Select className="!w-auto" value={filters.source} aria-label="Source" onChange={(e) => set({ source: e.target.value })}>
             <option value="">Any source</option>
             {SOURCES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </Select>
-          <Select value={String(filters.sinceHours)} aria-label="Time window" onChange={(e) => set({ sinceHours: Number(e.target.value) })}>
+              <Select className="!w-auto" value={String(filters.sinceHours)} aria-label="Time window" onChange={(e) => set({ sinceHours: Number(e.target.value) })}>
             {WINDOWS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </Select>
-          <div className="col-span-2 flex flex-wrap items-center gap-3 md:col-span-4 xl:col-span-8">
-            <label className="flex items-center gap-2 text-sm text-slate-600">
-              <input type="checkbox" checked={filters.includeBusinessRules} onChange={(e) => set({ includeBusinessRules: e.target.checked })} />
-              Include business-rule refusals (e.g. &ldquo;not enough stock&rdquo;, closed period)
-            </label>
-            <span className="ml-auto flex items-center gap-2 text-sm text-slate-500">
-              Sort
-              <Select value={filters.sort} aria-label="Sort" onChange={(e) => set({ sort: e.target.value })}>
+              <span className="flex items-center gap-2 text-sm text-slate-500">
+                Sort
+                <Select className="!w-auto" value={filters.sort} aria-label="Sort" onChange={(e) => set({ sort: e.target.value })}>
                 <option value="recent">Most recent</option>
                 <option value="frequent">Most frequent (24 h)</option>
                 <option value="severity">Most severe</option>
               </Select>
-            </span>
-          </div>
+              </span>
+              <label className="flex w-full items-center gap-2 text-sm text-slate-600">
+                <input type="checkbox" checked={filters.includeBusinessRules} onChange={(e) => set({ includeBusinessRules: e.target.checked })} />
+                Include business-rule refusals (e.g. &ldquo;not enough stock&rdquo;, closed period)
+              </label>
+            </div>
+          )}
         </form>
       </Card>
 

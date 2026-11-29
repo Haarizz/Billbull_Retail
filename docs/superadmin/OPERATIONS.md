@@ -2,7 +2,7 @@
 
 ## Daily
 
-The **Dashboard** lists what needs attention: health not UP, failed sync, failed or pending Flyway
+The **Home** page lists what needs attention: health not UP, failed sync, failed or pending Flyway
 migrations, heap above 90%, disk under 10% free, open critical/high errors seen in the last 24 h,
 and backups that failed, are older than 26 h or were never reported. "Deployed builds" groups clients by jar SHA-256, so a client left on an old build stands out.
 
@@ -72,7 +72,7 @@ ticket in the note. It reopens as **Regressed** if the error happens again. **Ig
 known and accepted. If **Pull now** reports `NOT_SUPPORTED` for a client, it runs a build without
 tenant V155 or its agent is off.
 
-## Audit log
+## Audit log (the **Activity history** page)
 
 Every sign-in (and failed attempt), status/plan/module/limit change, support session, secret rotation
 and user change is recorded. The table refuses UPDATE/DELETE/TRUNCATE; **Verify integrity**

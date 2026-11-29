@@ -21,7 +21,7 @@ export default function DatabasePage() {
       <PageHeader
         icon={Database}
         title="Database console"
-        subtitle="Run SQL, find what to optimise, watch live sessions and take backups — on one client's database at a time, through its signed agent."
+        subtitle="For technical staff: pick one client to look inside its database, tune it or back it up."
       />
       <Alert kind="info">
         Every statement is recorded with your name in the platform audit log and in the client&apos;s own audit log. Reading data needs the client&apos;s server to switch the

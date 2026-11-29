@@ -110,7 +110,7 @@ scanner's trailing Enter can't dismiss it unread; only a click or tap closes it.
 
 ## Live clients
 
-The **Live clients** page shows which clients have someone signed in now and on which devices.
+The **Who's online** page shows which clients have someone signed in now and on which devices.
 On the client, `JwtFilter` hands every authenticated request to `presence.UserPresenceService`,
 which upserts one row per device into `user_presence` (tenant V156) at most once a minute. A
 device is (user, browser install): Retail and the POS send `X-Client-App` (`retail`/`pos`) and a

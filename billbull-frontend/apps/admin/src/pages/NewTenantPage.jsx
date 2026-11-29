@@ -27,7 +27,7 @@ export default function NewTenantPage() {
 
   return (
     <div className="max-w-4xl space-y-4">
-      <PageHeader icon={Building2} title="New client" subtitle="Registers the client. Server setup follows the generated provisioning kit." />
+      <PageHeader icon={Building2} title="New client" subtitle="Only the business name and code are needed to start. The next screen gives you the server setup files." />
       <Alert>{error}</Alert>
       <Card><TenantForm creating plans={plans} busy={busy} onSubmit={submit} onCancel={() => navigate('/tenants')} /></Card>
       {created && (
@@ -38,7 +38,7 @@ export default function NewTenantPage() {
         >
           <p className="text-sm text-slate-600">
             Put it in <code>/etc/billbull/{created.code}.env</code> as <code>PLATFORM_AGENT_SECRET</code>, together with
-            <code> BILLBULL_PLATFORM_AGENT_ENABLED=true</code>. The next screen has the full provisioning kit.
+            <code> BILLBULL_PLATFORM_AGENT_ENABLED=true</code>. The next screen has all the setup files.
           </p>
         </SecretOnce>
       )}

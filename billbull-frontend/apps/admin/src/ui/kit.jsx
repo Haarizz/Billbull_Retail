@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Copy, Inbox, X } from 'lucide-react';
+import { Check, ChevronRight, Copy, Inbox, X } from 'lucide-react';
 
 export const cx = (...c) => c.filter(Boolean).join(' ');
 
@@ -105,6 +105,21 @@ export function Badge({ value, label, dot = true }) {
       {dot && !isRole && <span className={cx('h-1.5 w-1.5 rounded-full', DOT_STYLES[style] || 'bg-slate-400')} aria-hidden="true" />}
       {label || key.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}
     </span>
+  );
+}
+
+/** A section that stays closed until asked for: details most visits don't need. */
+export function Disclosure({ title, hint, children, className, defaultOpen = false }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className={className}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 rounded-lg py-1.5 text-left text-sm font-medium text-slate-600 hover:text-slate-900">
+        <ChevronRight className={cx('h-4 w-4 shrink-0 transition-transform', open && 'rotate-90')} aria-hidden="true" />
+        {title}
+        {hint && <span className="font-normal text-slate-400">{hint}</span>}
+      </button>
+      {open && <div className="mt-2">{children}</div>}
+    </div>
   );
 }
 

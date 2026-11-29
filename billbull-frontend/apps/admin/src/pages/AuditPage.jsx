@@ -26,8 +26,8 @@ export default function AuditPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader icon={ScrollText} title="Audit log" subtitle="Every action in the control plane. Append-only and hash-chained."
-        actions={<Button variant="secondary" onClick={runVerify}>Verify integrity</Button>} />
+      <PageHeader icon={ScrollText} title="Activity history" subtitle="Who did what in this panel, and when. Entries can never be edited or deleted."
+        actions={<Button variant="secondary" onClick={runVerify}>Check nothing was altered</Button>} />
       {verify && <Alert kind={verify.ok ? 'success' : 'error'}>{verify.ok ? `Intact: ${verify.checked} events checked.` : verify.message}</Alert>}
       <Alert>{error}</Alert>
       <Card>

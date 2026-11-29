@@ -6,34 +6,29 @@ import {
 /** One source for the sidebar, the top bar's page title and the command palette. */
 export const NAV_GROUPS = [
   {
-    label: 'Monitor',
+    label: 'Everyday',
     items: [
-      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, hint: 'Every client at a glance' },
-      { to: '/live', label: 'Live clients', icon: Activity, hint: 'Who is signed in right now' },
-      { to: '/errors', label: 'Error logs', icon: Bug, hint: 'Faults from every client' },
+      { to: '/', label: 'Home', icon: LayoutDashboard, end: true, hint: 'What needs you today' },
+      { to: '/tenants', label: 'Clients', icon: Building2, hint: 'Add and manage client businesses' },
+      { to: '/live', label: "Who's online", icon: Activity, hint: 'Who is signed in right now' },
+      { to: '/errors', label: 'Error logs', icon: Bug, hint: 'What broke, and what to do' },
+      { to: '/announcements', label: 'Announcements', icon: Megaphone, hint: 'Send a message to client users' },
     ],
   },
   {
-    label: 'Clients',
+    label: 'Support tools',
     items: [
-      { to: '/tenants', label: 'Clients', icon: Building2, hint: 'The client registry' },
-      { to: '/database', label: 'Database console', icon: Database, role: 'OPERATOR', hint: 'Inspect and query a client database' },
-      { to: '/backups', label: 'Backups', icon: HardDrive, hint: 'Nightly backup reports' },
-      { to: '/support', label: 'Support access', icon: LifeBuoy, hint: 'Time-boxed support sign-ins' },
+      { to: '/backups', label: 'Backups', icon: HardDrive, hint: 'Is every client backed up?' },
+      { to: '/support', label: 'Support access', icon: LifeBuoy, hint: "Sign in to a client's system to help" },
+      { to: '/database', label: 'Database console', icon: Database, role: 'OPERATOR', hint: "Advanced: look inside a client's database" },
     ],
   },
   {
-    label: 'Engage',
+    label: 'Settings',
     items: [
-      { to: '/announcements', label: 'Announcements', icon: Megaphone, hint: 'Messages shown to client users' },
-    ],
-  },
-  {
-    label: 'Platform',
-    items: [
-      { to: '/plans', label: 'Plans', icon: Layers, hint: 'Plans and module entitlements' },
-      { to: '/audit', label: 'Audit log', icon: ScrollText, hint: 'Hash-chained record of every action' },
-      { to: '/users', label: 'Platform users', icon: Users, role: 'OWNER', hint: 'Staff accounts and roles' },
+      { to: '/plans', label: 'Plans', icon: Layers, hint: 'What each subscription includes' },
+      { to: '/users', label: 'Team', icon: Users, role: 'OWNER', hint: 'Who can sign in here' },
+      { to: '/audit', label: 'Activity history', icon: ScrollText, hint: 'Who did what, and when (audit log)' },
     ],
   },
 ];
