@@ -179,8 +179,10 @@ function defaultSettings(docType) {
     showGrandTotalBanner: !isGRN && !isDN,
     colNo: true,
     colProductImage: !isGRN && !isDN,
+    colItemName: true,
     colItemCode: true,
     colDescription: true,
+    descriptionPlacement: "column",
     showShortDescription: true,
     showDetailedDescription: true,
     colUOM: true,
@@ -238,6 +240,11 @@ function ClassicPreview({ s, currencyConfig }) {
   const vatTotal = items.reduce((sum, i) => sum + i.qty * i.price * (1 - i.disc / 100) * (i.vat / 100), 0);
   const grandTotal = subtotal - mockFooterDiscount + vatTotal;
   const currencyMode = s.currencyDisplay === "code" ? "code" : "symbol";
+  // Same rules as documentTemplateRenderer's applyDesignerColumnVisibility / createColumnModel.
+  const showItemName = s.colItemName ?? s.colItemCode ?? true;
+  const showProductCol = Boolean(showItemName || s.colItemCode);
+  const descBelow = s.descriptionPlacement === "below" && showProductCol;
+  const showDescCol = s.colDescription && !descBelow;
   const f = s.fontSize;
   const b = s.borderColor;
   const thS = {
@@ -358,8 +365,8 @@ function ClassicPreview({ s, currencyConfig }) {
           <tr>
             {s.colNo && <th style={{ ...thS, width: 22 }}>#</th>}
             {s.colProductImage && <th style={{ ...thS, width: 52 }}>Image</th>}
-            {s.colItemCode && <th style={{ ...thS }}>Product / Services</th>}
-            {s.colDescription && <th style={{ ...thS, width: "30%" }}>Description of Product / Services</th>}
+            {showProductCol && <th style={{ ...thS }}>Product / Services</th>}
+            {showDescCol && <th style={{ ...thS, width: "30%" }}>Description of Product / Services</th>}
             {s.colUOM && <th style={{ ...thS }}>UOM</th>}
             {s.colQty && <th style={{ ...thS }}>Qty</th>}
             {s.colUnitPrice && <th style={{ ...thS }}>Unit Price</th>}
@@ -382,6 +389,12 @@ function ClassicPreview({ s, currencyConfig }) {
       s.showShortDescription !== false ? shortDescriptionLine : null,
       ...(s.showDetailedDescription !== false ? detailedDescriptionLines : [])
     ].filter(Boolean);
+    const descriptionContent = <>
+                    {visibleDescriptionLines.length > 0 && <p style={{ whiteSpace: "pre-line", margin: 0, lineHeight: 1.6, color: "#444" }}>{visibleDescriptionLines.map((line, li) => <span key={li} style={{ display: "block" }}>{"\xB7 "}{line}</span>)}</p>}
+                    {item.disc > 0 && <p style={{ margin: "4px 0 0", color: "#e11d48", fontSize: `${f - 1}px`, fontWeight: 600 }}>
+                        Discount N/A @ {item.disc}%
+                      </p>}
+                  </>;
     return <tr key={i} style={{ background: i % 2 === 0 ? "#fff" : "#fafafa" }}>
                 {s.colNo && <td style={{ ...tdS(false, true), fontWeight: 600 }}>{item.no}</td>}
                 {s.colProductImage && <td style={tdS()}>
@@ -389,9 +402,9 @@ function ClassicPreview({ s, currencyConfig }) {
                       <span style={{ fontSize: 18 }}>📦</span>
                     </div>
                   </td>}
-                {s.colItemCode && <td style={tdS()}>
-                    <p style={{ fontWeight: 700, margin: "0 0 1px" }}>{item.name}</p>
-                    <p style={{ margin: 0, color: "#666", fontSize: `${f - 1}px`, fontFamily: "monospace" }}>{item.code}</p>
+                {showProductCol && <td style={tdS()}>
+                    {showItemName && <p style={{ fontWeight: 700, margin: "0 0 1px" }}>{item.name}</p>}
+                    {s.colItemCode && <p style={{ margin: 0, color: "#666", fontSize: `${f - 1}px`, fontFamily: "monospace" }}>{item.code}</p>}
                     {(s.colBarcode || s.colSKU || s.colBatchNumber || s.colBrand) && <div style={{ marginTop: 4, display: "flex", flexWrap: "wrap", gap: "2px 8px" }}>
                         {s.colBrand && <span style={{ fontSize: `${f - 1.5}px`, color: "#64748b" }}>
                             <span style={{ color: "#94a3b8" }}>Brand: </span>{item.brand}
@@ -410,13 +423,9 @@ function ClassicPreview({ s, currencyConfig }) {
                         <span style={{ fontSize: `${f - 1.5}px`, color: "#78350f", fontWeight: 600, letterSpacing: 0.3 }}>Bin:</span>
                         <span style={{ fontSize: `${f - 1}px`, color: "#92400e", fontWeight: 700, fontFamily: "monospace", letterSpacing: 0.5 }}>{item.binLocation}</span>
                       </div>}
+                    {descBelow && s.colDescription && <div style={{ marginTop: 4 }}>{descriptionContent}</div>}
                   </td>}
-                {s.colDescription && <td style={tdS()}>
-                    {visibleDescriptionLines.length > 0 && <p style={{ whiteSpace: "pre-line", margin: 0, lineHeight: 1.6, color: "#444" }}>{visibleDescriptionLines.map((line, li) => <span key={li} style={{ display: "block" }}>{"\xB7 "}{line}</span>)}</p>}
-                    {item.disc > 0 && <p style={{ margin: "4px 0 0", color: "#e11d48", fontSize: `${f - 1}px`, fontWeight: 600 }}>
-                        Discount N/A @ {item.disc}%
-                      </p>}
-                  </td>}
+                {showDescCol && <td style={tdS()}>{descriptionContent}</td>}
                 {s.colUOM && <td style={tdS(false, true)}>{item.uom}</td>}
                 {s.colQty && <td style={tdS(false, true)}>{item.qty.toFixed(2)}</td>}
                 {s.colUnitPrice && <td style={tdS(true)}>{item.price.toLocaleString("en-AE", { minimumFractionDigits: 2 })}</td>}
@@ -654,10 +663,18 @@ function DocumentTemplateDesigner({ docType, templateName, initialSettings, onCl
     companyContext?.company || {},
     { currency: MOCK.doc.currency }
   );
-  const [s, setS] = useState({
-    ...defaultSettings(docType),
-    templateName: templateName ?? `Default ${docTypeLabel(docType)}`,
-    ...initialSettings
+  const [s, setS] = useState(() => {
+    const merged = {
+      ...defaultSettings(docType),
+      templateName: templateName ?? `Default ${docTypeLabel(docType)}`,
+      ...initialSettings
+    };
+    // Templates saved before Item Name got its own toggle used colItemCode for
+    // both name and code; carry that over so they open looking the same.
+    if (initialSettings && initialSettings.colItemName === undefined && initialSettings.colItemCode !== undefined) {
+      merged.colItemName = initialSettings.colItemCode;
+    }
+    return merged;
   });
   const [tab, setTab] = useState("style");
   const [zoom, setZoom] = useState(0.6);
@@ -893,7 +910,8 @@ function DocumentTemplateDesigner({ docType, templateName, initialSettings, onCl
               <Row label="Row Separator Lines"><Toggle value={s.showRowLines !== false} onChange={(v) => upd("showRowLines", v)} /></Row>
               <Row label="# Line No."><Toggle value={s.colNo} onChange={(v) => upd("colNo", v)} /></Row>
               <Row label="Product Image"><Toggle value={s.colProductImage} onChange={(v) => upd("colProductImage", v)} /></Row>
-              <Row label="Item Code / Name"><Toggle value={s.colItemCode} onChange={(v) => upd("colItemCode", v)} /></Row>
+              <Row label="Item Name"><Toggle value={s.colItemName !== false} onChange={(v) => upd("colItemName", v)} /></Row>
+              <Row label="Item Code"><Toggle value={s.colItemCode} onChange={(v) => upd("colItemCode", v)} /></Row>
 
               <SectionLabel icon={<AlignLeft className="h-3 w-3" />} label="Item Sub-info (below name)" />
               <Row label="Brand"><Toggle value={s.colBrand} onChange={(v) => upd("colBrand", v)} /></Row>
@@ -904,6 +922,11 @@ function DocumentTemplateDesigner({ docType, templateName, initialSettings, onCl
 
               <SectionLabel icon={<Table className="h-3 w-3" />} label="Other Columns" />
               <Row label="Description"><Toggle value={s.colDescription} onChange={(v) => upd("colDescription", v)} /></Row>
+              {s.colDescription && <Row label="Description Position"><Sel
+                value={s.descriptionPlacement === "below" ? "below" : "column"}
+                onChange={(v) => upd("descriptionPlacement", v)}
+                options={[{ value: "column", label: "Separate column" }, { value: "below", label: "Below product name" }]}
+              /></Row>}
               <Row label="Short Description"><Toggle value={s.showShortDescription !== false} onChange={(v) => upd("showShortDescription", v)} /></Row>
               <Row label="Detailed Description"><Toggle value={s.showDetailedDescription !== false} onChange={(v) => upd("showDetailedDescription", v)} /></Row>
               <Row label="UOM"><Toggle value={s.colUOM} onChange={(v) => upd("colUOM", v)} /></Row>

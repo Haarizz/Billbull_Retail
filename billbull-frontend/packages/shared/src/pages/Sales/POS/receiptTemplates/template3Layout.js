@@ -216,9 +216,13 @@ export function buildTemplate3Blocks(data = {}) {
   rule();
 
   // ── Items ─────────────────────────────────────────────────────────────────
-  // code  qty x          unit
+  // code  qty x unit
   //                 arabic name
   // English name         line amount (qty × unit; discount on its own line)
+  // The right column carries only the line amount, so it adds down to the
+  // Subtotal; the unit price sits with the qty on the left (always, even for
+  // qty 1, so every item has the same shape). A voided line keeps its unit
+  // price positive and signs only the line amount.
   items.forEach((it, i) => {
     const sgn = (s) => (it.voided ? `-${s}` : s);
     const gross = num(it.qty) * num(it.rate);
@@ -226,7 +230,7 @@ export function buildTemplate3Blocks(data = {}) {
     // canvas is monochrome and ignores `red`.
     const red = it.voided ? { red: true } : {};
     if (i > 0) push({ t: "gap" });
-    push({ t: "row", ...red, l: [it.sku, `${fmtQty(it.qty)} x`].filter(Boolean).join("  "), r: sgn(fmt2(it.rate)) });
+    push({ t: "row", ...red, l: [it.sku, `${fmtQty(it.qty)} x ${fmt2(it.rate)}`].filter(Boolean).join("  "), r: "" });
     if (showAr && it.nameAr) push({ t: "ar", ...red, text: it.nameAr });
     push({ t: "row", ...red, l: `${it.nameEn || "Item"}${it.voided ? " [VOID]" : ""}`, r: sgn(fmt2(gross)) });
     if (!it.voided && num(it.discountAmount) > 0.004) {

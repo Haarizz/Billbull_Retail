@@ -40,8 +40,8 @@ describe('Template 3 layout', () => {
     expect(all).toContain('Keep bill for Exchange within 7 Days');
     expect(all).toContain('Powered by BillBull Retail OS');
     expect(blocks.at(-1)).toEqual({ t: 'barcode', value: 'DI-28-042' });
-    // item row: "sku  qty x" / unit price
-    expect(blocks).toContainEqual({ t: 'row', l: '11532  1 x', r: '28.00' });
+    // item row: "sku  qty x unit" on the left, right column left for the line amount
+    expect(blocks).toContainEqual({ t: 'row', l: '11532  1 x 28.00', r: '' });
   });
 
   it('honours Template 2 toggles and drops all tax content on a no-tax sale', () => {
