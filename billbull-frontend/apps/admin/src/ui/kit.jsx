@@ -141,7 +141,7 @@ export function Alert({ kind = 'error', children }) {
   );
 }
 
-export function Modal({ title, onClose, children, footer, wide }) {
+export function Modal({ title, onClose, children, footer, wide, xwide }) {
   useEffect(() => {
     if (!onClose) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -150,7 +150,7 @@ export function Modal({ title, onClose, children, footer, wide }) {
   }, [onClose]);
   return (
     <div className="bb-fade fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label={title}>
-      <div className={cx('bb-pop max-h-[90vh] w-full overflow-auto rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/5', wide ? 'max-w-3xl' : 'max-w-lg')}>
+      <div className={cx('bb-pop max-h-[90vh] w-full overflow-auto rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/5', xwide ? 'max-w-5xl' : wide ? 'max-w-3xl' : 'max-w-lg')}>
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white/95 px-5 py-3.5 backdrop-blur">
           <h3 className="text-base font-semibold text-slate-900">{title}</h3>
           {onClose && (
@@ -160,7 +160,7 @@ export function Modal({ title, onClose, children, footer, wide }) {
           )}
         </header>
         <div className="space-y-4 px-5 py-4">{children}</div>
-        {footer && <footer className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/60 px-5 py-3">{footer}</footer>}
+        {footer && <footer className={cx('flex justify-end gap-2 border-t border-slate-100 px-5 py-3', xwide ? 'sticky bottom-0 z-10 bg-slate-50' : 'bg-slate-50/60')}>{footer}</footer>}
       </div>
     </div>
   );

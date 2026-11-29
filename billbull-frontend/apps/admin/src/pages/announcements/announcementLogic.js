@@ -1,12 +1,15 @@
 // Pure helpers for the Announcements page (kept apart so they can be unit-tested).
 
 export const KINDS = [
-  { value: 'INFO', label: 'Information', icon: 'ℹ', tone: 'bg-sky-100 text-sky-700' },
-  { value: 'FEATURE', label: 'New feature', icon: '✦', tone: 'bg-violet-100 text-violet-700' },
-  { value: 'UPDATE', label: 'Update', icon: '↻', tone: 'bg-blue-100 text-blue-700' },
-  { value: 'MAINTENANCE', label: 'Maintenance', icon: '⚒', tone: 'bg-amber-100 text-amber-800' },
-  { value: 'ALERT', label: 'Important', icon: '!', tone: 'bg-red-100 text-red-700' },
+  { value: 'INFO', label: 'Information', tile: 'bg-sky-500', chip: 'bg-sky-50 text-sky-700 ring-sky-200' },
+  { value: 'FEATURE', label: 'New feature', tile: 'bg-violet-500', chip: 'bg-violet-50 text-violet-700 ring-violet-200' },
+  { value: 'UPDATE', label: 'Update', tile: 'bg-blue-600', chip: 'bg-blue-50 text-blue-700 ring-blue-200' },
+  { value: 'MAINTENANCE', label: 'Maintenance', tile: 'bg-amber-500', chip: 'bg-amber-50 text-amber-800 ring-amber-200' },
+  { value: 'ALERT', label: 'Important', tile: 'bg-red-600', chip: 'bg-red-50 text-red-700 ring-red-200' },
 ];
+
+/** Document number shown here and on the client's popup. */
+export const refNo = (id) => `ANN-${String(id).padStart(4, '0')}`;
 
 export const kindMeta = (kind) => KINDS.find((k) => k.value === kind) || KINDS[0];
 
@@ -90,11 +93,12 @@ export const draftToBody = (d) => ({
   endsAt: localToIso(d.endsAt),
 });
 
-export const matches = (a, query, phase) => {
+export const matches = (a, query, phase, kind) => {
   if (phase && phase !== 'ALL' && a.phase !== phase) return false;
+  if (kind && kind !== 'ALL' && a.kind !== kind) return false;
   const q = String(query || '').trim().toLowerCase();
   if (!q) return true;
-  return [a.title, a.message, ...(a.tenantNames || [])].some((s) => String(s || '').toLowerCase().includes(q));
+  return [a.id != null ? refNo(a.id) : '', a.title, a.message, ...(a.tenantNames || [])].some((s) => String(s || '').toLowerCase().includes(q));
 };
 
 export const summarize = (list) => ({
