@@ -40,6 +40,18 @@ import {
 import ProductSelector from "../../../components/ProductSelector";
 import SearchableDropdown from "../../../components/SearchableDropdown";
 import LocationSelector from "../../../components/common/LocationSelector";
+import LinePlacementChip from "../../../components/purchase/LinePlacementChip";
+import useReceivingLocationPreview from "../../../hooks/useReceivingLocationPreview";
+import { previewPurchaseInvoiceLocations } from "../../../api/purchaseInvoiceApi";
+import {
+  LOCATION_MODES,
+  receivingLocationError,
+  receivingLocationHint,
+  partialLocationMessage,
+  pickedBinIdForPayload,
+  pickedBinIdFromServer,
+  placementFromServerLine
+} from "../../../utils/receivingLocation";
 import DateFilter from "../../../components/common/DateFilter";
 import VendorSelector from "../../../components/VendorSelector";
 import { getImageUrl } from "@billbull/shared/utils/urlUtils";
@@ -261,6 +273,7 @@ const mapInvoiceFromApi = (inv) => {
     zoneId: inv.zoneId ?? null,
     locatorId: inv.locatorId ?? null,
     binId: inv.binId ?? null,
+    locationControl: inv.locationControl ?? null,
     subTotal: Number(inv.subTotal ?? 0),
     total: Number(inv.grandTotal),
     tax: inv.taxTotal,
@@ -1104,7 +1117,15 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
           expiryEnabled: Boolean(item.expiryEnabled),
           fefoEnabled: Boolean(item.fefoEnabled),
           minExpiryDaysForSale: Number(item.minExpiryDaysForSale) || 0,
-          batchLots: normalizeBatchLotRows(item.batchLots)
+          batchLots: normalizeBatchLotRows(item.batchLots),
+          // Location: an explicit pick to resend, plus the stored placement for posted invoices.
+          pickedBinId: pickedBinIdFromServer(item),
+          binId: item.binId ?? null,
+          binCode: item.binCode ?? null,
+          binName: item.binName ?? null,
+          zoneName: item.zoneName ?? null,
+          locatorName: item.locatorName ?? null,
+          binSource: item.binSource ?? null
         };
       });
 
@@ -1642,6 +1663,32 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
   const isInvoiceLocked = isViewMode || normalizedStatus !== "DRAFT";
   const isFormLocked = isInvoiceLocked || isAgainstSource;
 
+  // Location control. An invoice against a GRN posts no stock (the GRN placed it), so it needs
+  // only the warehouse and shows no line placements. Others follow the warehouse's mode.
+  const invoicePostsStock = invoiceType !== SOURCE.GRN;
+  const {
+    locationMode,
+    placements: linePlacements,
+    binOptions: warehouseBinOptions,
+    resetForWarehouseChange
+  } = useReceivingLocationPreview({
+    previewFn: previewPurchaseInvoiceLocations,
+    formData: { warehouseId: formData.warehouseId, binId: formData.binId },
+    items: formData.items,
+    accessors: { productIdOf: i => i.productId, itemCodeOf: i => i.code },
+    enabled: !isInvoiceLocked && invoicePostsStock,
+    initialMode: editInvoice?.locationControl || null
+  });
+  const placementFor = (item) => (isInvoiceLocked
+    ? placementFromServerLine(item)
+    : linePlacements[String(item.id)] || null);
+  const setLinePickedBin = (itemId, binId) => {
+    setFormData(prev => ({
+      ...prev,
+      items: prev.items.map(i => (i.id === itemId ? { ...i, pickedBinId: binId } : i))
+    }));
+  };
+
   // Derived total landed cost
   const landedCost = landedCostItems.reduce((sum, item) => sum + Number(item.cost), 0);
 
@@ -1928,6 +1975,8 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
 
       lineTotal: invoiceType === SOURCE.GRN ? calculateRow(i).total : calculateRow(i).total,
       warehouseName: formData.warehouse,
+      // Only an explicit per-line pick; null lets the server place the line.
+      binId: invoiceType === SOURCE.GRN ? null : pickedBinIdForPayload(i),
       batchLots: Array.isArray(i.batchLots)
         ? i.batchLots
           .filter(lot => (Number(lot?.quantity) || 0) > 0 || lot?.expiryDate || lot?.batchNumber)
@@ -1982,19 +2031,24 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
   };
 
   const handleLocationChange = (payload) => {
+    const sameWarehouse = String(payload.warehouseId || '') === String(formData.warehouseId || '');
+    if (!sameWarehouse) {
+      // Picked bins belong to the old warehouse; fall back to automatic placement.
+      resetForWarehouseChange();
+    }
     setFormData(prev => ({
       ...prev,
       warehouseId: payload.warehouseId,
       warehouse: payload.warehouseName,
       zoneId: payload.zoneId,
       locatorId: payload.locatorId,
-      binId: payload.binId
+      binId: payload.binId,
+      items: sameWarehouse
+        ? prev.items
+        : prev.items.map(i => (i.pickedBinId ? { ...i, pickedBinId: null } : i))
     }));
-    if (payload.binId) setLocationError(null);
-    else if (payload.locatorId) setLocationError("Select a bin to complete the location");
-    else if (payload.zoneId) setLocationError("Select a locator, then a bin");
-    else if (payload.warehouseId) setLocationError("Select a zone, locator, and bin");
-    else setLocationError(null);
+    // Only the legacy "pick a bin on every receipt" mode insists on the full path here.
+    setLocationError(partialLocationMessage(payload, locationMode, { sameWarehouse, postsStock: invoicePostsStock }));
   };
 
   return (
@@ -2213,7 +2267,9 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
               <label className="text-[10px] mb-1 flex items-center gap-1">
                 <span className={locationError ? 'text-red-600' : 'text-slate-500'}>Delivery Location</span>
                 {locationError && <span className="text-red-500">*</span>}
-                {!formData.binId && !locationError && <span className="text-slate-400 font-normal">(bin required)</span>}
+                {!formData.binId && !locationError && receivingLocationHint(locationMode, { postsStock: invoicePostsStock }) && (
+                  <span className="text-slate-400 font-normal">{receivingLocationHint(locationMode, { postsStock: invoicePostsStock })}</span>
+                )}
               </label>
               <LocationSelector
                 value={{
@@ -2354,6 +2410,15 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
                               isReadOnly={isFormLocked}
                               showTaxDiscount={true}
                             />
+                            )}
+                            {(item.code || item.name) && invoicePostsStock && locationMode !== LOCATION_MODES.WAREHOUSE_ONLY && (
+                              <LinePlacementChip
+                                placement={placementFor(item)}
+                                pickedBinId={item.pickedBinId}
+                                binOptions={warehouseBinOptions}
+                                readOnly={isInvoiceLocked || !formData.warehouseId}
+                                onPick={(binId) => setLinePickedBin(item.id, binId)}
+                              />
                             )}
                           </td>
                           {/* UOM Dropdown */}
@@ -2712,11 +2777,7 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
                       alert("Vendor invoice number is required.");
                       return;
                     }
-                    const locErr = !formData.warehouseId ? "Select a warehouse to continue"
-                      : !formData.zoneId ? "Select a zone within the warehouse"
-                      : !formData.locatorId ? "Select a locator (aisle / rack)"
-                      : !formData.binId ? "Select a bin to complete the delivery location"
-                      : null;
+                    const locErr = receivingLocationError(formData, locationMode, { postsStock: invoicePostsStock });
                     if (locErr) { setLocationError(locErr); return; }
                     setLocationError(null);
                     onSaveDraft(getInvoicePayload());
@@ -2744,13 +2805,10 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
                       return;
                     }
 
-                    // 4. Location Guard (bin required for all invoice types)
+                    // 4. Location Guard: only the warehouse's mode decides whether a bin is
+                    // needed, and an invoice against a GRN never needs one (it posts no stock).
                     {
-                      const locErr = !formData.warehouseId ? "Select a warehouse to continue"
-                        : !formData.zoneId ? "Select a zone within the warehouse"
-                        : !formData.locatorId ? "Select a locator (aisle / rack)"
-                        : !formData.binId ? "Select a bin to complete the delivery location"
-                        : null;
+                      const locErr = receivingLocationError(formData, locationMode, { postsStock: invoicePostsStock });
                       if (locErr) { setLocationError(locErr); return; }
                       setLocationError(null);
                     }
@@ -3189,8 +3247,8 @@ const PurchaseInvoices = () => {
   };
 
   const handleSubmitApproval = async (payload) => {
-    if (!payload.binId) return; // field-level validation already shown in CreateEditView
-
+    // Bin rules are checked in CreateEditView (receivingLocationError): only the warehouse's
+    // location control decides whether a bin is required, so there is no bin guard here.
     try {
       const invoiceId = await handleSaveDraft(payload);
       if (!invoiceId) return;

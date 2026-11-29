@@ -34,5 +34,12 @@ public record GrnItemResponse(
         boolean expiryEnabled,
         boolean fefoEnabled,
         Integer minExpiryDaysForSale,
-        List<PurchaseBatchLotDraft> batchLots) {
+        List<PurchaseBatchLotDraft> batchLots,
+        // Where this line goes: picked bin, resolved preview while unposted, actual bin once posted.
+        Long binId,
+        String binCode,
+        String binName,
+        String zoneName,
+        String locatorName,
+        String binSource) {
 }

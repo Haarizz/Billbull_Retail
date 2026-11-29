@@ -50,6 +50,34 @@ public class GrnItemEntity extends BaseEntity {
 	@JoinColumn(name = "product_id", nullable = false)
 	private Product product;
 
+	/**
+	 * Before posting: the bin the user picked for this line (null = automatic, see
+	 * ReceivingLocationService). After posting: the bin the stock actually went to. Flyway V157.
+	 */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "bin_id")
+	private com.billbull.backend.inventory.warehouse.Bin bin;
+
+	/** LineLocationSource name; MANUAL before posting when {@link #bin} was picked by the user. */
+	@Column(name = "bin_source", length = 20)
+	private String binSource;
+
+	public com.billbull.backend.inventory.warehouse.Bin getBin() {
+		return bin;
+	}
+
+	public void setBin(com.billbull.backend.inventory.warehouse.Bin bin) {
+		this.bin = bin;
+	}
+
+	public String getBinSource() {
+		return binSource;
+	}
+
+	public void setBinSource(String binSource) {
+		this.binSource = binSource;
+	}
+
 	public Integer getReceivedQty() {
 		return receivedQty;
 	}

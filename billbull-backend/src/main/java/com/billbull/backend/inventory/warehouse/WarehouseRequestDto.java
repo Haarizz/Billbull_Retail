@@ -21,6 +21,17 @@ public class WarehouseRequestDto {
 
     private Long branchId;
 
+    /** "INHERIT" clears the override; null/absent leaves it unchanged. See LocationControlMode. */
+    private String locationControl;
+
+    public String getLocationControl() {
+        return locationControl;
+    }
+
+    public void setLocationControl(String locationControl) {
+        this.locationControl = locationControl;
+    }
+
     // ===== Getters & Setters =====
 
     public String getName() {

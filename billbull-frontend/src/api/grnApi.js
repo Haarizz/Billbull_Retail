@@ -39,6 +39,15 @@ export const approveGrnQc = async (id) => {
   return api.post(`/api/grns/${id}/approve-qc`);
 };
 
+// Where each line would be put away under the warehouse's location control. Read-only.
+// payload: { warehouseId, headerBinId, lines: [{ key, productId, binId }] }
+// returns: { warehouseId, locationControl, receivingBinId, lines: [{ key, productId, binId,
+//            binCode, binName, zoneName, locatorName, source }] }
+export const previewGrnLocations = async (payload) => {
+  const res = await api.post("/api/grns/location-preview", payload);
+  return res.data;
+};
+
 export const postGrn = async (id, binMappings = null) => {
   // Always send a JSON body (even empty {}) to avoid axios defaulting to
   // application/x-www-form-urlencoded which Spring rejects on @RequestBody endpoints

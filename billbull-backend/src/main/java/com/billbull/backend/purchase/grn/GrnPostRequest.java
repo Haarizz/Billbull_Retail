@@ -6,6 +6,8 @@ public record GrnPostRequest(
         List<ItemBinMapping> binMappings) {
     public static record ItemBinMapping(
             Long productId,
-            String binCode) {
+            String binCode,
+            // Preferred over binCode: codes are only unique within one locator.
+            Long binId) {
     }
 }

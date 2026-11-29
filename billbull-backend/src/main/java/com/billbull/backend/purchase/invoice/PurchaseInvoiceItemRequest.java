@@ -170,4 +170,15 @@ public class PurchaseInvoiceItemRequest {
     public void setBatchLots(List<PurchaseBatchLotDraft> batchLots) {
         this.batchLots = batchLots;
     }
+
+	/** Bin picked on this line; null = automatic (home bin / header / receiving). */
+	private Long binId;
+
+	public Long getBinId() {
+		return binId;
+	}
+
+	public void setBinId(Long binId) {
+		this.binId = binId;
+	}
 }

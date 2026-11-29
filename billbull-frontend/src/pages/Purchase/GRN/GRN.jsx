@@ -49,8 +49,20 @@ import {
   deleteGrn, // Added deleteGrn
   submitGrnForQc,
   approveGrnQc,
-  postGrn
+  postGrn,
+  previewGrnLocations
 } from '../../../api/grnApi';
+import {
+  LOCATION_MODES,
+  receivingLocationError,
+  receivingLocationHint,
+  partialLocationMessage,
+  pickedBinIdForPayload,
+  pickedBinIdFromServer,
+  placementFromServerLine
+} from '../../../utils/receivingLocation';
+import LinePlacementChip from '../../../components/purchase/LinePlacementChip';
+import useReceivingLocationPreview from '../../../hooks/useReceivingLocationPreview';
 import { getVendors } from '../../../api/vendorsApi';
 import { createDraftFromGrn } from '../../../api/purchaseInvoiceApi';
 import {
@@ -638,6 +650,29 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
   // FIX 5: Lock UI on POSTED
   const isLocked = formData.status === GRN_STATUS.POSTED;
 
+  // Location control: the warehouse's effective mode and where each line will be put away.
+  // The server decides (POST /api/grns/location-preview); a posted GRN shows the stored bins.
+  const {
+    locationMode,
+    placements: linePlacements,
+    binOptions: warehouseBinOptions,
+    resetForWarehouseChange
+  } = useReceivingLocationPreview({
+    previewFn: previewGrnLocations,
+    formData,
+    items,
+    enabled: !isLocked,
+    initialMode: initialData?.locationControl || null
+  });
+
+  const placementFor = (item) => (isLocked
+    ? placementFromServerLine(item)
+    : linePlacements[String(item.id)] || null);
+
+  const setLinePickedBin = (itemId, binId) => {
+    setItems(prev => prev.map(i => (i.id === itemId ? { ...i, pickedBinId: binId } : i)));
+  };
+
   const { defaultBranch, activeBranch } = useBranch();
   // Products without their own Purchase Tax fall back to this document's branch default.
   const branchDefaultPurchaseTaxRate = useBranchPurchaseTaxDefault(initialData?.branchId ?? activeBranch?.id ?? defaultBranch?.id);
@@ -968,7 +1003,8 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
           minExpiryDaysForSale: Number(i.minExpiryDaysForSale) || 0,
           batchLots: normalizeBatchLotRows(i.batchLots),
           serialEnabled: Boolean(i.serialEnabled ?? i.isSerial),
-          serials: normalizeSerialRows(i.serials)
+          serials: normalizeSerialRows(i.serials),
+          pickedBinId: pickedBinIdFromServer(i)
         });
       })
     );
@@ -1496,6 +1532,11 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
 
 
   const handleLocationChange = (payload) => {
+    if (String(payload.warehouseId || '') !== String(formData.warehouseId || '')) {
+      // Picked bins belong to the old warehouse; fall back to automatic placement.
+      setItems(prev => prev.map(i => (i.pickedBinId ? { ...i, pickedBinId: null } : i)));
+      resetForWarehouseChange();
+    }
     setFormData(prev => ({
       ...prev,
       warehouseId: payload.warehouseId,
@@ -1504,11 +1545,9 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
       locatorId: payload.locatorId,
       binId: payload.binId
     }));
-    if (payload.binId) setLocationError(null);
-    else if (payload.locatorId) setLocationError("Select a bin to complete the location");
-    else if (payload.zoneId) setLocationError("Select a locator, then a bin");
-    else if (payload.warehouseId) setLocationError("Select a zone, locator, and bin");
-    else setLocationError(null);
+    // Only the legacy "pick a bin on every receipt" mode insists on the full path here.
+    const sameWarehouse = String(payload.warehouseId || '') === String(formData.warehouseId || '');
+    setLocationError(partialLocationMessage(payload, locationMode, { sameWarehouse }));
   };
 
   return (
@@ -1731,7 +1770,9 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
             <label className="text-[10px] mb-1 flex items-center gap-1">
               <span className={locationError ? 'text-red-600' : 'text-slate-500'}>Delivery Location</span>
               {locationError && <span className="text-red-500">*</span>}
-              {!formData.binId && !locationError && <span className="text-slate-400 font-normal">(bin required)</span>}
+              {!formData.binId && !locationError && receivingLocationHint(locationMode) && (
+                <span className="text-slate-400 font-normal">{receivingLocationHint(locationMode)}</span>
+              )}
             </label>
             <LocationSelector
               value={{
@@ -1977,6 +2018,15 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
                             isReadOnly={isLocked}
                             showTaxDiscount={true}
                           />
+                          )}
+                          {item.productId && locationMode !== LOCATION_MODES.WAREHOUSE_ONLY && (
+                            <LinePlacementChip
+                              placement={placementFor(item)}
+                              pickedBinId={item.pickedBinId}
+                              binOptions={warehouseBinOptions}
+                              readOnly={isLocked || !formData.warehouseId}
+                              onPick={(binId) => setLinePickedBin(item.id, binId)}
+                            />
                           )}
                         </td>
                         {/* UOM Dropdown */}
@@ -2347,11 +2397,7 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
             {/* Only show Save Draft if not posted */}
             {!isLocked && (
               <button onClick={() => {
-                const locErr = !formData.warehouseId ? "Select a warehouse to continue"
-                  : !formData.zoneId ? "Select a zone within the warehouse"
-                  : !formData.locatorId ? "Select a locator (aisle / rack)"
-                  : !formData.binId ? "Select a bin to complete the delivery location"
-                  : null;
+                const locErr = receivingLocationError(formData, locationMode);
                 if (locErr) { setLocationError(locErr); return; }
                 setLocationError(null);
                 onSaveDraft(formData, items);
@@ -2363,11 +2409,7 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
             {/* Only show Submit QC if Draft */}
             {formData.status === GRN_STATUS.DRAFT && (
               <button onClick={() => {
-                const locErr = !formData.warehouseId ? "Select a warehouse to continue"
-                  : !formData.zoneId ? "Select a zone within the warehouse"
-                  : !formData.locatorId ? "Select a locator (aisle / rack)"
-                  : !formData.binId ? "Select a bin to complete the delivery location"
-                  : null;
+                const locErr = receivingLocationError(formData, locationMode);
                 if (locErr) { setLocationError(locErr); return; }
                 setLocationError(null);
                 onSubmitQC(formData, items);
@@ -2579,7 +2621,9 @@ const GRN = () => {
           : [],
         focQty: Number(i.foc) || 0,
         focUnit: i.focUnit || i.uom || 'PCS',
-        remarks: i.remarks || ''
+        remarks: i.remarks || '',
+        // Only an explicit per-line pick; null lets the server place the line.
+        binId: pickedBinIdForPayload(i)
       }))
     };
 

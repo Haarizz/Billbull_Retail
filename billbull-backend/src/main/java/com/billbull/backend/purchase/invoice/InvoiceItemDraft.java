@@ -285,4 +285,60 @@ public class InvoiceItemDraft {
     public void setBatchLots(List<PurchaseBatchLotDraft> batchLots) {
         this.batchLots = batchLots;
     }
+
+    // Where this line goes: picked bin, resolved preview while unposted, actual bin once posted.
+    private Long binId;
+    private String binCode;
+    private String binName;
+    private String zoneName;
+    private String locatorName;
+    private String binSource;
+
+    public Long getBinId() {
+        return binId;
+    }
+
+    public void setBinId(Long binId) {
+        this.binId = binId;
+    }
+
+    public String getBinCode() {
+        return binCode;
+    }
+
+    public void setBinCode(String binCode) {
+        this.binCode = binCode;
+    }
+
+    public String getBinName() {
+        return binName;
+    }
+
+    public void setBinName(String binName) {
+        this.binName = binName;
+    }
+
+    public String getZoneName() {
+        return zoneName;
+    }
+
+    public void setZoneName(String zoneName) {
+        this.zoneName = zoneName;
+    }
+
+    public String getLocatorName() {
+        return locatorName;
+    }
+
+    public void setLocatorName(String locatorName) {
+        this.locatorName = locatorName;
+    }
+
+    public String getBinSource() {
+        return binSource;
+    }
+
+    public void setBinSource(String binSource) {
+        this.binSource = binSource;
+    }
 }

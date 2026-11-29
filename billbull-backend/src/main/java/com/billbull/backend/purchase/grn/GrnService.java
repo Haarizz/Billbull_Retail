@@ -24,6 +24,10 @@ import com.billbull.backend.inventory.serial.SerialMaster;
 import com.billbull.backend.inventory.serial.SerialMasterRepository;
 import com.billbull.backend.inventory.warehouse.Warehouse;
 import com.billbull.backend.inventory.warehouse.WarehouseRepository;
+import com.billbull.backend.inventory.warehouse.Bin;
+import com.billbull.backend.inventory.warehouse.LineLocationSource;
+import com.billbull.backend.inventory.warehouse.LocationControlMode;
+import com.billbull.backend.inventory.warehouse.ReceivingLocationService.ResolvedLocation;
 import com.billbull.backend.purchase.lpo.Lpo;
 import com.billbull.backend.purchase.lpo.LpoRepository;
 import com.billbull.backend.purchase.serial.PurchaseSerialDraft;
@@ -68,6 +72,7 @@ public class GrnService {
     private final com.billbull.backend.purchase.settings.PurchaseDocumentNumberingService documentNumberingService;
     private final com.billbull.backend.common.tax.PurchaseTaxResolutionService purchaseTaxResolutionService;
     private final com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService;
+    private final com.billbull.backend.inventory.warehouse.ReceivingLocationService receivingLocationService;
 
     public GrnService(
             StockMovementService stockMovementService,
@@ -92,7 +97,8 @@ public class GrnService {
             com.billbull.backend.notification.NotificationEventPublisher notifPublisher,
             com.billbull.backend.purchase.settings.PurchaseDocumentNumberingService documentNumberingService,
             com.billbull.backend.common.tax.PurchaseTaxResolutionService purchaseTaxResolutionService,
-            com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService) {
+            com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService,
+            com.billbull.backend.inventory.warehouse.ReceivingLocationService receivingLocationService) {
         this.stockMovementService = stockMovementService;
         this.grnRepo = grnRepo;
         this.warehouseRepo = warehouseRepo;
@@ -117,6 +123,7 @@ public class GrnService {
         this.documentNumberingService = documentNumberingService;
         this.purchaseTaxResolutionService = purchaseTaxResolutionService;
         this.vendorValidationService = vendorValidationService;
+        this.receivingLocationService = receivingLocationService;
     }
 
     /* ================= UOM CONVERSION HELPERS ================= */
@@ -183,23 +190,8 @@ public class GrnService {
         Warehouse warehouse = warehouseRepo.findById(req.warehouseId())
                 .orElseThrow(() -> new IllegalArgumentException("Invalid warehouse"));
 
-        if (req.zoneId() != null) {
-            grn.setZone(zoneRepo.findById(req.zoneId()).orElse(null));
-        } else {
-            grn.setZone(null);
-        }
-
-        if (req.locatorId() != null) {
-            grn.setLocator(locatorRepo.findById(req.locatorId()).orElse(null));
-        } else {
-            grn.setLocator(null);
-        }
-
-        if (req.binId() != null) {
-            grn.setBin(binRepo.findById(req.binId()).orElse(null));
-        } else {
-            grn.setBin(null);
-        }
+        LocationControlMode locationMode = receivingLocationService.effectiveMode(warehouse);
+        applyHeaderLocation(grn, req, warehouse, locationMode);
 
         grn.setPackageCount(req.packages());
         grn.setReceivedBy(req.receivedBy());
@@ -306,6 +298,14 @@ public class GrnService {
             item.setFocQty(i.focQty());
             item.setFocUnit(i.focUnit());
             item.setRemarks(i.remarks());
+            // Only an explicit pick is stored before posting; automatic lines are resolved at
+            // post time so a later change to the product's home bin is still honoured.
+            Bin pickedBin = locationMode == LocationControlMode.WAREHOUSE_ONLY
+                    ? null
+                    : receivingLocationService.requireBinInWarehouse(
+                            i.binId(), warehouse, "GRN line " + i.code());
+            item.setBin(pickedBin);
+            item.setBinSource(pickedBin != null ? LineLocationSource.MANUAL.name() : null);
             syncItemSerials(item, i.serials(), documentSerials, grn.getGrnNo());
             syncItemBatchLots(item, product, i.batchLots(), grn.getGrnNo());
 
@@ -421,14 +421,10 @@ public class GrnService {
             throw new IllegalStateException("Only DRAFT GRN can be submitted for QC");
         }
 
-        if (grn.getZone() == null) {
-            throw new IllegalArgumentException("Zone is required before submitting GRN for QC");
-        }
-        if (grn.getLocator() == null) {
-            throw new IllegalArgumentException("Locator is required before submitting GRN for QC");
-        }
-        if (grn.getBin() == null) {
-            throw new IllegalArgumentException("Bin is required before submitting GRN for QC");
+        // Only the legacy BIN_DIRECT mode needs a header bin. BIN_MANAGED places each line
+        // itself (home bin, else RECEIVING) and WAREHOUSE_ONLY does not use bins at all.
+        if (receivingLocationService.effectiveMode(grn.getWarehouse()) == LocationControlMode.BIN_DIRECT) {
+            assertHeaderBinPresent(grn, "submitting GRN for QC");
         }
 
         grn.setStatus(GrnStatus.QC_PENDING);
@@ -468,26 +464,14 @@ public class GrnService {
             throw new IllegalStateException("GRN has no items");
         }
 
-        // Extract location hierarchy from GRN header
-        Long grnZoneId = grn.getZone() != null ? grn.getZone().getId() : null;
-        Long grnLocatorId = grn.getLocator() != null ? grn.getLocator().getId() : null;
-        Long grnBinId = grn.getBin() != null ? grn.getBin().getId() : null;
-
-        // Per-item bin override map (takes precedence over GRN-level bin)
-        java.util.Map<Long, Long> productBinMap = new java.util.HashMap<>();
-        if (postReq != null && postReq.binMappings() != null) {
-            for (GrnPostRequest.ItemBinMapping mapping : postReq.binMappings()) {
-                if (mapping.binCode() != null && !mapping.binCode().isBlank()) {
-                    binRepo.findByCode(mapping.binCode())
-                            .ifPresent(bin -> productBinMap.put(mapping.productId(), bin.getId()));
-                }
-            }
-        }
+        // Decide every line's bin once, persist it on the line, and post stock + batches there.
+        resolveLineLocationsForPosting(grn, postReq);
 
         // Strict batch/expiry validation before any identity is minted or stock is written.
         validateBatchLotsForPosting(grn);
 
-        purchaseBatchCreationService.createForGrnPost(grn, productBinMap);
+        // Lines carry their resolved bin, which buildForGrn prefers over the header.
+        purchaseBatchCreationService.createForGrnPost(grn, java.util.Map.of());
 
         for (GrnItemEntity item : grn.getItems()) {
 
@@ -502,8 +486,14 @@ public class GrnService {
             int baseAccepted = resolveBaseQty(productId, item.getUom(), accepted);
             int baseFoc = resolveBaseQty(productId, item.getFocUnit(), foc);
 
-            // Use per-item bin override if provided, otherwise fall back to GRN header bin
-            Long effectiveBinId = productBinMap.getOrDefault(productId, grnBinId);
+            // Zone/locator follow the line's own bin, not the header, so a line placed in another
+            // bin never records the header's zone/locator against it.
+            Bin lineBin = item.getBin();
+            Long effectiveBinId = lineBin != null ? lineBin.getId() : null;
+            Long grnLocatorId = lineBin != null && lineBin.getLocator() != null ? lineBin.getLocator().getId() : null;
+            Long grnZoneId = lineBin != null && lineBin.getLocator() != null && lineBin.getLocator().getZone() != null
+                    ? lineBin.getLocator().getZone().getId()
+                    : null;
 
             if (item.getProduct().isSerial()) {
                 int baseQty = baseAccepted + baseFoc;
@@ -578,9 +568,9 @@ public class GrnService {
                     grn.getId(),
                     productId,
                     grn.getWarehouse().getId(),
-                    grnZoneId, // Zone from GRN header
-                    grnLocatorId, // Locator from GRN header
-                    effectiveBinId, // Per-item override or GRN-level bin
+                    grnZoneId, // Zone of the line's bin
+                    grnLocatorId, // Locator of the line's bin
+                    effectiveBinId, // Line bin resolved by resolveLineLocationsForPosting
                     baseAccepted + baseFoc,
                     grn.getGrnNo());
             }
@@ -621,6 +611,12 @@ public class GrnService {
         java.util.Map<Long, String> imageMap = new java.util.HashMap<>();
         productMediaRepo.findByProductIdInAndIsPrimaryTrue(productIds)
                 .forEach(m -> imageMap.put(m.getProduct().getId(), m.getImageUrl()));
+
+        LocationControlMode locationMode = receivingLocationService.effectiveMode(g.getWarehouse());
+        java.util.Map<GrnItemEntity, ResolvedLocation> lineLocations = new java.util.IdentityHashMap<>();
+        for (GrnItemEntity item : g.getItems()) {
+            lineLocations.put(item, displayLocation(g, item, locationMode));
+        }
 
         return new GrnDetailResponse(
                 g.getId(),
@@ -682,10 +678,177 @@ public class GrnService {
                         i.getProduct().isExpiryEnabled(),
                         i.getProduct().isFefoEnabled(),
                         i.getProduct().getMinExpiryDaysForSale(),
-                        toBatchLotDrafts(i))).toList(),
+                        toBatchLotDrafts(i),
+                        lineLocations.get(i).binId(),
+                        binCode(lineLocations.get(i).bin()),
+                        binName(lineLocations.get(i).bin()),
+                        zoneName(lineLocations.get(i).bin()),
+                        locatorName(lineLocations.get(i).bin()),
+                        lineLocations.get(i).source() != null ? lineLocations.get(i).source().name() : null))
+                        .toList(),
                 g.getBranchId(),
                 g.getBranchName(),
-                g.getBranchCode());
+                g.getBranchCode(),
+                locationMode.name());
+    }
+
+    /* ================= LINE LOCATIONS ================= */
+
+    /**
+     * Header location on save. WAREHOUSE_ONLY clears it. Otherwise a header bin must be an active
+     * bin of the GRN's warehouse, and its zone/locator are taken from the bin itself so the three
+     * can never disagree.
+     */
+    private void applyHeaderLocation(GrnEntity grn, GrnSaveRequest req, Warehouse warehouse,
+            LocationControlMode mode) {
+        if (mode == LocationControlMode.WAREHOUSE_ONLY) {
+            grn.setZone(null);
+            grn.setLocator(null);
+            grn.setBin(null);
+            return;
+        }
+        if (req.binId() != null) {
+            Bin bin = receivingLocationService.requireBinInWarehouse(req.binId(), warehouse, "GRN header");
+            grn.setBin(bin);
+            grn.setLocator(bin.getLocator());
+            grn.setZone(bin.getLocator() != null ? bin.getLocator().getZone() : null);
+            return;
+        }
+        grn.setBin(null);
+        grn.setZone(req.zoneId() != null ? zoneRepo.findById(req.zoneId()).orElse(null) : null);
+        grn.setLocator(req.locatorId() != null ? locatorRepo.findById(req.locatorId()).orElse(null) : null);
+    }
+
+    private static void assertHeaderBinPresent(GrnEntity grn, String action) {
+        if (grn.getZone() == null) {
+            throw new IllegalArgumentException("Zone is required before " + action);
+        }
+        if (grn.getLocator() == null) {
+            throw new IllegalArgumentException("Locator is required before " + action);
+        }
+        if (grn.getBin() == null) {
+            throw new IllegalArgumentException("Bin is required before " + action);
+        }
+    }
+
+    /**
+     * Fix each line's bin for posting and store it on the line (bin + source). Explicit picks win;
+     * the deprecated post-time {@code binMappings} still count as picks for older clients.
+     */
+    private void resolveLineLocationsForPosting(GrnEntity grn, GrnPostRequest postReq) {
+        Warehouse warehouse = grn.getWarehouse();
+        LocationControlMode mode = receivingLocationService.effectiveMode(warehouse);
+
+        if (mode == LocationControlMode.WAREHOUSE_ONLY) {
+            // The mode may have changed after the draft was saved; drop any stale location so
+            // neither stock nor batches pick it up.
+            grn.setZone(null);
+            grn.setLocator(null);
+            grn.setBin(null);
+        } else if (mode == LocationControlMode.BIN_DIRECT) {
+            assertHeaderBinPresent(grn, "posting GRN stock");
+        }
+
+        java.util.Map<Long, Bin> legacyPicks = legacyBinMappings(postReq, warehouse);
+
+        for (GrnItemEntity item : grn.getItems()) {
+            Bin picked = null;
+            if (mode != LocationControlMode.WAREHOUSE_ONLY) {
+                picked = legacyPicks.get(item.getProduct().getId());
+                if (picked == null && isManualPick(item)) {
+                    picked = item.getBin();
+                }
+                if (picked != null && !receivingLocationService.belongsTo(picked, warehouse)) {
+                    throw new IllegalStateException("GRN line " + item.getProductCode() + ": bin "
+                            + picked.getCode() + " is not in warehouse " + warehouse.getName());
+                }
+            }
+            int accepted = item.getAcceptedQty() != null ? item.getAcceptedQty() : 0;
+            int foc = item.getFocQty() != null ? item.getFocQty() : 0;
+            boolean receivesStock = accepted > 0 || foc > 0;
+            // A fully rejected line posts nothing, so it must not create a RECEIVING bin.
+            ResolvedLocation resolved = receivingLocationService.resolve(
+                    mode, warehouse, picked, item.getProduct(), grn.getBin(), receivesStock);
+            item.setBin(resolved.bin());
+            item.setBinSource(resolved.source().name());
+        }
+    }
+
+    private java.util.Map<Long, Bin> legacyBinMappings(GrnPostRequest postReq, Warehouse warehouse) {
+        java.util.Map<Long, Bin> picks = new java.util.HashMap<>();
+        if (postReq == null || postReq.binMappings() == null) {
+            return picks;
+        }
+        for (GrnPostRequest.ItemBinMapping mapping : postReq.binMappings()) {
+            if (mapping == null || mapping.productId() == null) {
+                continue;
+            }
+            Bin bin = null;
+            if (mapping.binId() != null) {
+                bin = receivingLocationService.requireBinInWarehouse(mapping.binId(), warehouse, "GRN bin mapping");
+            } else if (mapping.binCode() != null && !mapping.binCode().isBlank()) {
+                // Codes are only unique per locator: accept the code only if it names exactly
+                // one bin in this warehouse.
+                List<Bin> matches = binRepo.findAllByCode(mapping.binCode().trim()).stream()
+                        .filter(b -> receivingLocationService.belongsTo(b, warehouse))
+                        .toList();
+                if (matches.size() > 1) {
+                    throw new IllegalArgumentException("Bin code " + mapping.binCode()
+                            + " matches more than one bin in warehouse " + warehouse.getName()
+                            + "; send binId instead");
+                }
+                bin = matches.isEmpty() ? null : matches.get(0);
+            }
+            if (bin != null) {
+                picks.put(mapping.productId(), bin);
+            }
+        }
+        return picks;
+    }
+
+    private static boolean isManualPick(GrnItemEntity item) {
+        if (item.getBin() == null) {
+            return false;
+        }
+        LineLocationSource source = LineLocationSource.parseOrNull(item.getBinSource());
+        return source == null || source == LineLocationSource.MANUAL;
+    }
+
+    /** Posted: where the stock went. Unposted: where it would go if posted now (no writes). */
+    private ResolvedLocation displayLocation(GrnEntity g, GrnItemEntity item, LocationControlMode mode) {
+        if (g.isStockPosted()) {
+            LineLocationSource source = LineLocationSource.parseOrNull(item.getBinSource());
+            if (item.getBin() == null && source == null) {
+                // Posted before line locations were stored: every line went to the header bin.
+                return new ResolvedLocation(g.getBin(), g.getBin() != null ? LineLocationSource.HEADER : null);
+            }
+            return new ResolvedLocation(item.getBin(), source);
+        }
+        Bin picked = mode != LocationControlMode.WAREHOUSE_ONLY && isManualPick(item) ? item.getBin() : null;
+        return receivingLocationService.resolve(mode, g.getWarehouse(), picked, item.getProduct(), g.getBin(), false);
+    }
+
+    /** Where each line of an unsaved GRN would go. Read-only. */
+    @Transactional(readOnly = true)
+    public com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Response previewLocations(
+            com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Request req) {
+        return receivingLocationService.preview(req);
+    }
+
+    private static String binCode(Bin bin) {
+        return com.billbull.backend.inventory.warehouse.ReceivingLocationService.binCode(bin);
+    }
+
+    private static String binName(Bin bin) {
+        return com.billbull.backend.inventory.warehouse.ReceivingLocationService.binName(bin);
+    }
+
+    private static String locatorName(Bin bin) {
+        return com.billbull.backend.inventory.warehouse.ReceivingLocationService.locatorName(bin);
+    }
+
+    private static String zoneName(Bin bin) {
+        return com.billbull.backend.inventory.warehouse.ReceivingLocationService.zoneName(bin);
     }
 
     private String generateGrnNo() {

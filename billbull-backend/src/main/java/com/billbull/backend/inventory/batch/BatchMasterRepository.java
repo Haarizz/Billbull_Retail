@@ -49,6 +49,9 @@ public interface BatchMasterRepository extends JpaRepository<BatchMaster, Long> 
     /** Case-insensitive exact lookup — POS resolver, where a cashier may type a batch number in any case. */
     Optional<BatchMaster> findFirstByBatchNumberIgnoreCase(String batchNumber);
 
+    /** Batch numbers are not unique on their own; callers filter by product. */
+    List<BatchMaster> findAllByBatchNumberIgnoreCase(String batchNumber);
+
     @Query("""
             SELECT b
             FROM BatchMaster b

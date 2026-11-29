@@ -70,6 +70,8 @@ import JournalVoucher from "./pages/Financials/JournalVoucher";
 import Expenses from "./pages/Financials/Expenses";
 import Followups from "./pages/Customer/Followups";
 import StockTransfer from "./pages/Inventory/StockTransfer/StockTransfer";
+import Putaway from "./pages/Inventory/Putaway/Putaway";
+import PutawayScan from "./pages/Inventory/Putaway/PutawayScan";
 import BankReconciliation from "./pages/Financials/BankReconciliation";
 import PayCheques from "./pages/Financials/PayCheques";
 import BarcodePrinter from "./pages/Inventory/Barcode/BarcodePrinter";
@@ -294,6 +296,24 @@ function App() {
                       element={
                         <ResourceGuard module="inventory.warehouse">
                           <Warehouse />
+                        </ResourceGuard>
+                      }
+                    />
+
+                    <Route
+                      path="/inventory/putaway/scan"
+                      element={
+                        <ResourceGuard module="inventory.stock">
+                          <PutawayScan />
+                        </ResourceGuard>
+                      }
+                    />
+
+                    <Route
+                      path="/inventory/putaway"
+                      element={
+                        <ResourceGuard module="inventory.stock">
+                          <Putaway />
                         </ResourceGuard>
                       }
                     />

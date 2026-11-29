@@ -18,10 +18,16 @@ public class BinService {
 
     private final BinRepository binRepository;
     private final LocatorRepository locatorRepository;
+    private final ReceivingLocationService receivingLocationService;
+    private final ProductHomeBinRepository homeBinRepository;
 
-    public BinService(BinRepository binRepository, LocatorRepository locatorRepository) {
+    public BinService(BinRepository binRepository, LocatorRepository locatorRepository,
+            ReceivingLocationService receivingLocationService,
+            ProductHomeBinRepository homeBinRepository) {
         this.binRepository = binRepository;
         this.locatorRepository = locatorRepository;
+        this.receivingLocationService = receivingLocationService;
+        this.homeBinRepository = homeBinRepository;
     }
 
     @Transactional(readOnly = true)
@@ -87,6 +93,9 @@ public class BinService {
     public void deleteBin(Long id) {
         Bin bin = binRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Bin not found with id: " + id));
+        receivingLocationService.assertBinDeletable(bin.getId());
+        // A deleted bin can no longer be anyone's home bin; those products fall back to Receiving.
+        homeBinRepository.deleteAll(homeBinRepository.findAllByBin_Id(bin.getId()));
         binRepository.delete(bin);
     }
 

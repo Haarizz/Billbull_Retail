@@ -73,6 +73,7 @@ public class LpoService {
     private final com.billbull.backend.purchase.settings.PurchaseDocumentNumberingService documentNumberingService;
     private final com.billbull.backend.common.tax.PurchaseTaxResolutionService purchaseTaxResolutionService;
     private final com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService;
+    private final com.billbull.backend.inventory.warehouse.ReceivingLocationService receivingLocationService;
 
     public LpoService(
             LpoRepository repository,
@@ -95,7 +96,9 @@ public class LpoService {
             com.billbull.backend.notification.NotificationEventPublisher notifPublisher,
             com.billbull.backend.purchase.settings.PurchaseDocumentNumberingService documentNumberingService,
             com.billbull.backend.common.tax.PurchaseTaxResolutionService purchaseTaxResolutionService,
-            com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService) {
+            com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService,
+            com.billbull.backend.inventory.warehouse.ReceivingLocationService receivingLocationService) {
+        this.receivingLocationService = receivingLocationService;
         this.repository = repository;
         this.productRepository = productRepository;
         this.warehouseRepository = warehouseRepository;
@@ -286,14 +289,19 @@ public class LpoService {
             throw new IllegalStateException("Only DRAFT LPO can be submitted");
         }
 
-        if (lpo.getZone() == null) {
-            throw new IllegalArgumentException("Zone is required before submitting LPO for approval");
-        }
-        if (lpo.getLocator() == null) {
-            throw new IllegalArgumentException("Locator is required before submitting LPO for approval");
-        }
-        if (lpo.getBin() == null) {
-            throw new IllegalArgumentException("Bin is required before submitting LPO for approval");
+        // An LPO only proposes a delivery location; the GRN or invoice decides each line's bin.
+        // Only the legacy BIN_DIRECT mode still insists on a full header bin here.
+        if (receivingLocationService.effectiveMode(lpo.getWarehouse())
+                == com.billbull.backend.inventory.warehouse.LocationControlMode.BIN_DIRECT) {
+            if (lpo.getZone() == null) {
+                throw new IllegalArgumentException("Zone is required before submitting LPO for approval");
+            }
+            if (lpo.getLocator() == null) {
+                throw new IllegalArgumentException("Locator is required before submitting LPO for approval");
+            }
+            if (lpo.getBin() == null) {
+                throw new IllegalArgumentException("Bin is required before submitting LPO for approval");
+            }
         }
 
         lpo.setStatus(LpoStatus.PENDING_APPROVAL);
@@ -400,22 +408,25 @@ public class LpoService {
         lpo.setWarehouse(warehouse);
         lpo.setDeliveryLocation(warehouse.getName());
 
-        if (r.getZoneId() != null) {
-            lpo.setZone(zoneRepository.findById(r.getZoneId()).orElse(null));
-        } else {
+        com.billbull.backend.inventory.warehouse.LocationControlMode mode =
+                receivingLocationService.effectiveMode(warehouse);
+        if (mode == com.billbull.backend.inventory.warehouse.LocationControlMode.WAREHOUSE_ONLY) {
+            // This warehouse does not use bins.
             lpo.setZone(null);
-        }
-
-        if (r.getLocatorId() != null) {
-            lpo.setLocator(locatorRepository.findById(r.getLocatorId()).orElse(null));
-        } else {
             lpo.setLocator(null);
-        }
-
-        if (r.getBinId() != null) {
-            lpo.setBin(binRepository.findById(r.getBinId()).orElse(null));
+            lpo.setBin(null);
+        } else if (r.getBinId() != null) {
+            // The bin must be an active bin of this warehouse; zone/locator come from the bin
+            // itself so the three can never disagree.
+            com.billbull.backend.inventory.warehouse.Bin bin =
+                    receivingLocationService.requireBinInWarehouse(r.getBinId(), warehouse, "LPO");
+            lpo.setBin(bin);
+            lpo.setLocator(bin.getLocator());
+            lpo.setZone(bin.getLocator() != null ? bin.getLocator().getZone() : null);
         } else {
             lpo.setBin(null);
+            lpo.setZone(r.getZoneId() != null ? zoneRepository.findById(r.getZoneId()).orElse(null) : null);
+            lpo.setLocator(r.getLocatorId() != null ? locatorRepository.findById(r.getLocatorId()).orElse(null) : null);
         }
 
     }
@@ -551,6 +562,9 @@ public class LpoService {
         res.setZoneId(lpo.getZone() != null ? lpo.getZone().getId() : null);
         res.setLocatorId(lpo.getLocator() != null ? lpo.getLocator().getId() : null);
         res.setBinId(lpo.getBin() != null ? lpo.getBin().getId() : null);
+        res.setLocationControl(lpo.getWarehouse() != null
+                ? receivingLocationService.effectiveMode(lpo.getWarehouse()).name()
+                : null);
 
         res.setSubtotal(lpo.getSubtotal());
         res.setTax(lpo.getTax());
@@ -744,6 +758,12 @@ public class LpoService {
 
         lpo.setStockPosted(true);
         repository.save(lpo);
+    }
+
+    /** Where each line would be put away when received into this warehouse. Read-only. */
+    public com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Response previewLocations(
+            com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Request req) {
+        return receivingLocationService.preview(req);
     }
 
     private Branch resolveBranchForLpo(Lpo lpo) {

@@ -31,5 +31,7 @@ public record GrnDetailResponse(
         List<GrnItemResponse> items,
         Long branchId,
         String branchName,
-        String branchCode) {
+        String branchCode,
+        // Effective LocationControlMode of the GRN warehouse.
+        String locationControl) {
 }

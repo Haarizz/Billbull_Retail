@@ -10,6 +10,21 @@ import org.springframework.data.repository.query.Param;
 public interface WarehouseRepository extends JpaRepository<Warehouse, Long> {
 	Optional<Warehouse> findByName(String name);
 
+	/** SELECT ... FOR UPDATE on the warehouse row; serialises receiving-bin creation. */
+	@org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+	@Query("SELECT w FROM Warehouse w WHERE w.id = :id")
+	Optional<Warehouse> lockById(@Param("id") Long id);
+
+	/** Scalar read straight from the database (not the persistence-context copy). */
+	@Query("SELECT w.receivingBin.id FROM Warehouse w WHERE w.id = :id")
+	Long findReceivingBinId(@Param("id") Long id);
+
+	boolean existsByReceivingBin_Id(Long binId);
+
+	boolean existsByReceivingBin_Locator_Id(Long locatorId);
+
+	boolean existsByReceivingBin_Locator_Zone_Id(Long zoneId);
+
 	List<Warehouse> findByBranch_Id(Long branchId);
 
 	List<Warehouse> findByBranch_IdAndStatusOrderByIdAsc(Long branchId, String status);

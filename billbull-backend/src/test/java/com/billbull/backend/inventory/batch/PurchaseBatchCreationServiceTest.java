@@ -177,6 +177,82 @@ class PurchaseBatchCreationServiceTest {
         }
     }
 
+    @Test
+    void grnBatchesFollowTheLineBinAndItsZoneAndLocatorNotTheHeader() {
+        Product product = product(10L, true);
+        GrnEntity grn = grn("GRN-1");
+        com.billbull.backend.inventory.warehouse.Bin header =
+                com.billbull.backend.inventory.warehouse.WarehouseLocationFixtures.bin(103L, "HDR", grn.getWarehouse());
+        grn.setBin(header);
+        grn.setLocator(header.getLocator());
+        grn.setZone(header.getLocator().getZone());
+        com.billbull.backend.inventory.warehouse.Bin lineBin =
+                com.billbull.backend.inventory.warehouse.WarehouseLocationFixtures.bin(102L, "H-1", grn.getWarehouse());
+        GrnItemEntity item = grnItem(200L, grn, product, 2, 0);
+        item.setBin(lineBin);
+        grn.getItems().add(item);
+
+        List<BatchMaster> batches = service.createForGrnPost(grn, java.util.Map.of());
+
+        assertEquals(2, batches.size());
+        for (BatchMaster batch : batches) {
+            assertEquals(102L, batch.getBinId());
+            assertEquals(1021L, batch.getLocatorId());
+            assertEquals(1020L, batch.getZoneId());
+        }
+    }
+
+    @Test
+    void invoiceBatchesArePointedAtTheLineBinAtApproval() {
+        PurchaseInvoice invoice = invoice("PINV-9");
+        com.billbull.backend.inventory.warehouse.Bin lineBin =
+                com.billbull.backend.inventory.warehouse.WarehouseLocationFixtures.bin(102L, "H-1", invoice.getWarehouse());
+        PurchaseInvoiceItem item = invoiceItem(104L, "CODE-10", 2);
+        item.setBin(lineBin);
+        invoice.getItems().add(item);
+
+        BatchMaster atHeader = new BatchMaster();
+        atHeader.setWarehouseId(7L);
+        atHeader.setBinId(103L);
+        atHeader.setLocatorId(1031L);
+        atHeader.setZoneId(1030L);
+        BatchMaster alreadyThere = new BatchMaster();
+        alreadyThere.setWarehouseId(7L);
+        alreadyThere.setBinId(102L);
+        alreadyThere.setLocatorId(1021L);
+        alreadyThere.setZoneId(1020L);
+        when(batchRepository.findBySourceDocumentTypeAndSourceDocumentIdAndSourceLineIdOrderByUnitIndexAsc(
+                PurchaseBatchCreationService.DOC_TYPE_PURCHASE_INVOICE, 1L, 104L))
+                .thenReturn(List.of(atHeader, alreadyThere));
+
+        service.relocatePurchaseInvoiceBatches(invoice);
+
+        assertEquals(102L, atHeader.getBinId());
+        assertEquals(1021L, atHeader.getLocatorId());
+        assertEquals(1020L, atHeader.getZoneId());
+        @SuppressWarnings({ "unchecked", "rawtypes" })
+        ArgumentCaptor<Iterable<BatchMaster>> saved = (ArgumentCaptor) ArgumentCaptor.forClass(Iterable.class);
+        verify(batchRepository).saveAll(saved.capture());
+        assertEquals(List.of(atHeader), toList(saved.getValue()));
+    }
+
+    @Test
+    void invoiceBatchBuildUsesThePickedLineBin() {
+        Product product = product(10L, true);
+        when(productRepository.findByCodeAndIsActiveTrue("CODE-10")).thenReturn(Optional.of(product));
+        PurchaseInvoice invoice = invoice("PINV-8");
+        PurchaseInvoiceItem item = invoiceItem(105L, "CODE-10", 1);
+        item.setBin(com.billbull.backend.inventory.warehouse.WarehouseLocationFixtures.bin(102L, "H-1", invoice.getWarehouse()));
+        invoice.getItems().add(item);
+
+        List<BatchMaster> batches = service.replaceForPurchaseInvoice(invoice);
+
+        assertEquals(1, batches.size());
+        assertEquals(102L, batches.get(0).getBinId());
+        assertEquals(1021L, batches.get(0).getLocatorId());
+        assertEquals(1020L, batches.get(0).getZoneId());
+    }
+
     // ── Batch/expiry capture ────────────────────────────────────────────────────────────────
 
     @Test

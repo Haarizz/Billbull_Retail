@@ -115,7 +115,7 @@ export default function GrnPreview({
                         </span>
                         <span className="text-slate-300">•</span>
                         <span className="flex items-center gap-1 whitespace-nowrap"><Clock size={11} className="text-slate-400" /> {formatDisplayDate(grnDate)}</span>
-                        {grn.warehouse && <><span className="text-slate-300">•</span><span className="flex items-center gap-1 whitespace-nowrap"><WarehouseIcon size={11} className="text-slate-400" /> {grn.warehouse}</span></>}
+                        {(grn.warehouse || grn.warehouseName) && <><span className="text-slate-300">•</span><span className="flex items-center gap-1 whitespace-nowrap"><WarehouseIcon size={11} className="text-slate-400" /> {grn.warehouse || grn.warehouseName}</span></>}
                         {sourceType?.ref && <><span className="text-slate-300">•</span><span className="whitespace-nowrap font-mono">{sourceType.ref}</span></>}
                     </div>
                 </div>
@@ -155,7 +155,7 @@ export default function GrnPreview({
             tint: totalRejected > 0 ? 'bg-red-50/50 border-red-100' : undefined,
         },
         { label: 'Packages', node: <span className="text-sm font-bold text-slate-800 tabular-nums">{grn?.packages ?? '—'}</span> },
-        { label: 'Warehouse', node: <span className="text-sm font-bold text-slate-800 truncate">{grn?.warehouse || '—'}</span> },
+        { label: 'Warehouse', node: <span className="text-sm font-bold text-slate-800 truncate">{grn?.warehouse || grn?.warehouseName || '—'}</span> },
     ];
 
     const summaryContent = grn && <SummaryStrip tiles={summaryTiles} />;
@@ -210,7 +210,7 @@ export default function GrnPreview({
 
             <RailCard title="Receipt Details" icon={Package} collapsible defaultOpen>
                 <div className="divide-y divide-slate-50">
-                    <InfoRow label="Warehouse" value={grn.warehouse} />
+                    <InfoRow label="Warehouse" value={grn.warehouse || grn.warehouseName} />
                     <InfoRow label="Packages" value={grn.packages} />
                     <InfoRow label="Invoice Status" value={grn.invStatus} />
                     <InfoRow label="Delivery Note Ref" value={grn.deliveryNoteRef || grn.dnRef} />
