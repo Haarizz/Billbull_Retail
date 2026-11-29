@@ -289,4 +289,15 @@ public class LpoDetailResponse {
             List<com.billbull.backend.purchase.lpo.workflow.ApprovalHistoryResponse> approvalHistory) {
         this.approvalHistory = approvalHistory;
     }
+
+    /** Effective LocationControlMode of the document's warehouse (null when no warehouse). */
+    private String locationControl;
+
+    public String getLocationControl() {
+        return locationControl;
+    }
+
+    public void setLocationControl(String locationControl) {
+        this.locationControl = locationControl;
+    }
 }

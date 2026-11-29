@@ -45,6 +45,7 @@ import { useBranch } from '@billbull/shared/context/BranchContext';
 import { getCompanyProfile } from '@billbull/shared/api/companyProfileApi';
 import { getBranchTaxSummary } from '../../../api/taxApi';
 import { resolveLineTaxRate, computeLineTaxTotals, VAT_MODES } from '@billbull/shared/utils/vatMath';
+import ProductHomeBinsCard from './ProductHomeBinsCard';
 
 // ==========================================
 // 1. CONFIGURATION
@@ -1478,6 +1479,13 @@ const AddProductWizard = ({ onCancel, onSave, initialData, brands: initialBrands
                       <span className="font-semibold">Auto Generate LPO</span>
                       <p className="text-xs mt-1">System will automatically create purchase orders for {formData.reorderQty || 0} units when stock reaches {formData.reorderLevel || 0}.</p>
                     </div>
+                  </div>
+                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                    <label className="text-xs font-semibold text-slate-500">Home bin per warehouse</label>
+                    <p className="text-[11px] text-slate-400">
+                      Received stock goes to the home bin of the receiving warehouse. The location above is the primary one.
+                    </p>
+                    <ProductHomeBinsCard productId={initialData?.id || null} warehouses={warehouses || []} />
                   </div>
                 </div>
               </div>

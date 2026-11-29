@@ -81,7 +81,7 @@ class ProductServiceBranchScopeTest {
                 subDepartmentRepo, unitRepo, warehouseRepo, zoneRepo, locatorRepo, binRepo,
                 imageStorage, stockMovementRepo, branchRepo, auditLogService,
                 modulePermissionService, favouriteRepo, userRepository, branchScopeResolver,
-                masterBranch, warehouseStockService, categoryService);
+                masterBranch, warehouseStockService, categoryService, null);
     }
 
     private static ListScope scopeOf(Long branchId) {

@@ -39,12 +39,13 @@ public class DatabaseFixConfig {
 
                 // 3. Fix stock_movements source_type check to include STOCK_TAKE (BB-019)
                 //    and STOCK_TAKE_BATCH (per-batch ledger entries posted on approval)
+                //    Built from the enum, so a new source type (SALES_RETURN, BIN_MOVE, ...) can
+                //    never be rejected by a stale Hibernate-generated CHECK constraint.
                 updateColumnConstraint(jdbcTemplate, "stock_movements", "stock_movements_source_type_check",
                         "source_type",
-                        List.of("LPO", "GRN", "DIRECT_PURCHASE", "DELIVERY_NOTE",
-                                "STOCK_TRANSFER_IN", "STOCK_TRANSFER_OUT",
-                                "SALES_INVOICE", "CANCELLED", "STOCK_TAKE", "STOCK_TAKE_BATCH",
-                                "STOCK_TAKE_ADJUSTMENT"));
+                        java.util.Arrays.stream(com.billbull.backend.purchase.stockmovement.StockSourceType.values())
+                                .map(Enum::name)
+                                .toList());
 
                 ensureStockTakeBatchIdentityConstraint(jdbcTemplate);
                 ensureStockTakeBatchSeededColumn(jdbcTemplate);

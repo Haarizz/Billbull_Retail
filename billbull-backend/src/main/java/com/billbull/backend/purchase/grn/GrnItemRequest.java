@@ -27,5 +27,7 @@ public record GrnItemRequest(
                 String focUnit,
                 String remarks,
                 List<PurchaseSerialDraft> serials,
-                List<PurchaseBatchLotDraft> batchLots) {
+                List<PurchaseBatchLotDraft> batchLots,
+                // Bin picked on this line; null = automatic (home bin / header / receiving).
+                Long binId) {
 }

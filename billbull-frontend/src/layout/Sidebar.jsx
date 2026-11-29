@@ -154,6 +154,7 @@ const Sidebar = ({ children }) => {
         { path: "/inventory/units",           label: "Units ",                module: "inventory.units",     icon: <Scale size={14} /> },
         { path: "/inventory/products",        label: "Products / Services",   module: "inventory.product",   icon: <Package size={14} /> },
         { path: "/inventory/warehouses",      label: "Warehouses & Storages", module: "inventory.warehouse", icon: <Warehouse size={14} /> },
+        { path: "/inventory/putaway",         label: "Putaway & Bin Moves",   module: "inventory.stock",     icon: <Inbox size={14} /> },
         { path: "/inventory/stock-take",      label: "Stock Taking",          module: "inventory.stock",     icon: <ClipboardList size={14} /> },
         { path: "/inventory/stock-transfer",  label: "Stock Transfers",       module: "inventory.stock",     icon: <ArrowRightLeft size={14} /> },
         { path: "/inventory/barcode",         label: "Barcode Print & Design",module: "inventory.barcode",   icon: <Barcode size={14} /> },

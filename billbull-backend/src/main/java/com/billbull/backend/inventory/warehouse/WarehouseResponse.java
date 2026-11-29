@@ -16,6 +16,36 @@ public class WarehouseResponse {
     private String branchName;
     private String branchCode;
 
+    /** The warehouse's own setting; null = inherits Inventory Settings. */
+    private String locationControl;
+    /** What actually applies (own setting or the tenant default). */
+    private String effectiveLocationControl;
+    private Long receivingBinId;
+
+    public String getLocationControl() {
+        return locationControl;
+    }
+
+    public void setLocationControl(String locationControl) {
+        this.locationControl = locationControl;
+    }
+
+    public String getEffectiveLocationControl() {
+        return effectiveLocationControl;
+    }
+
+    public void setEffectiveLocationControl(String effectiveLocationControl) {
+        this.effectiveLocationControl = effectiveLocationControl;
+    }
+
+    public Long getReceivingBinId() {
+        return receivingBinId;
+    }
+
+    public void setReceivingBinId(Long receivingBinId) {
+        this.receivingBinId = receivingBinId;
+    }
+
     // ===== Getters & Setters =====
 
     public Long getId() {

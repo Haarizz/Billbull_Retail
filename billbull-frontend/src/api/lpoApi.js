@@ -78,3 +78,10 @@ export const getLpoPaymentVouchers = async (id) => {
   const res = await api.get(`/api/lpos/${id}/payment-vouchers`);
   return res.data;
 };
+
+// Location control of the delivery warehouse (and line placements, if lines are sent). Read-only.
+// payload: { warehouseId, headerBinId, lines: [{ key, productId, itemCode, binId }] }
+export const previewLpoLocations = async (payload) => {
+  const res = await api.post("/api/lpos/location-preview", payload);
+  return res.data;
+};

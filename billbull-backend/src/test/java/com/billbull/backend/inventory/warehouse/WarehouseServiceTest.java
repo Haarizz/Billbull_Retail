@@ -48,6 +48,9 @@ class WarehouseServiceTest {
     @Mock
     private com.billbull.backend.inventory.scope.InventoryBranchScopeResolver branchScopeResolver;
 
+    @Mock
+    private com.billbull.backend.inventory.settings.InventorySettingsService inventorySettingsService;
+
     private WarehouseService warehouseService;
 
     @BeforeEach
@@ -59,7 +62,8 @@ class WarehouseServiceTest {
                 binRepository,
                 branchRepository,
                 branchAccessService,
-                branchScopeResolver);
+                branchScopeResolver,
+                inventorySettingsService);
     }
 
     @Test

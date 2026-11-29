@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BillBull VPS Consolidation — Night Plan</title>
+  <style>
+    :root {
+      --bg: #f8fafc; --surface: #ffffff; --surface-alt: #f1f5f9; --border: #e2e8f0; --border-strong: #cbd5e1;
+      --text: #0f172a; --text-muted: #475569; --text-light: #64748b;
+      --primary: #1d4ed8; --primary-soft: #eff6ff; --primary-border: #bfdbfe;
+      --danger: #b91c1c; --danger-soft: #fef2f2; --danger-border: #fecaca;
+      --warning: #b45309; --warning-soft: #fffbeb; --warning-border: #fde68a;
+      --success: #15803d; --success-soft: #f0fdf4; --success-border: #bbf7d0;
+      --violet: #6d28d9; --violet-soft: #f5f3ff; --violet-border: #ddd6fe;
+      --code-bg: #0f172a; --code-header: #1e293b; --code-text: #e2e8f0;
+      --radius: 10px; --shadow-sm: 0 1px 2px rgba(15,23,42,.05); --shadow: 0 4px 14px rgba(15,23,42,.06);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; font-family: var(--font-sans); background: var(--bg); color: var(--text); line-height: 1.65; font-size: 15px; }
+    .layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); max-width: 1400px; margin: 0 auto; min-height: 100vh; }
+    .sidebar { position: sticky; top: 0; height: 100vh; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--border); padding: 28px 20px; display: flex; flex-direction: column; gap: 20px; }
+    .brand { display: flex; align-items: center; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+    .brand-icon { width: 34px; height: 34px; border-radius: 8px; background: linear-gradient(135deg, #1e3a8a, #2563eb); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 15px; flex-shrink: 0; }
+    .brand-title { font-weight: 700; font-size: 14px; }
+    .brand-sub { font-size: 12px; color: var(--text-light); }
+    .nav-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--text-light); margin-bottom: 8px; }
+    .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+    .nav-list a { display: block; padding: 7px 10px; border-radius: 6px; text-decoration: none; color: var(--text-muted); font-size: 13.5px; font-weight: 500; }
+    .nav-list a:hover { background: var(--surface-alt); color: var(--primary); }
+    .nav-sub { padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
+    .nav-sub a { font-size: 12.5px; padding: 5px 10px; color: var(--text-light); }
+    .sidebar-footer { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+    .print-btn { width: 100%; padding: 8px 12px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); border-radius: 6px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .print-btn:hover { background: var(--surface-alt); border-color: var(--primary); }
+    .main { padding: 36px 48px 80px; max-width: 1060px; }
+    .hero { background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #1e3a8a 100%); color: #f8fafc; border-radius: 14px; padding: 34px 36px; box-shadow: var(--shadow); margin-bottom: 32px; }
+    .hero-eyebrow { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: #93c5fd; margin-bottom: 10px; }
+    .hero h1 { margin: 0 0 12px; font-size: 30px; line-height: 1.2; font-weight: 800; letter-spacing: -.02em; }
+    .hero p { margin: 0 0 16px; color: #cbd5e1; font-size: 15.5px; max-width: 800px; }
+    .hero strong { color: #fff; }
+    .hero code { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.2); color: #e2e8f0; }
+    .meta-strip { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    .meta-pill { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.16); padding: 5px 11px; border-radius: 999px; font-size: 12.5px; color: #e2e8f0; font-family: var(--font-mono); }
+    .meta-pill span { color: #93c5fd; font-family: var(--font-sans); font-weight: 600; margin-right: 5px; }
+    section { margin-bottom: 42px; scroll-margin-top: 24px; }
+    h2 { font-size: 22px; font-weight: 750; margin: 0 0 16px; padding-bottom: 10px; border-bottom: 2px solid var(--border); display: flex; align-items: center; gap: 10px; letter-spacing: -.015em; }
+    .sec-num { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 7px; background: var(--primary-soft); color: var(--primary); font-size: 14px; font-weight: 800; flex-shrink: 0; }
+    h3 { font-size: 17px; font-weight: 700; margin: 28px 0 12px; scroll-margin-top: 24px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    p { margin: 0 0 14px; }
+    code { font-family: var(--font-mono); font-size: .87em; background: var(--surface-alt); border: 1px solid var(--border); padding: 1.5px 5px; border-radius: 4px; color: #0f172a; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; vertical-align: middle; white-space: nowrap; }
+    .badge-target { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); }
+    .badge-danger { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger-border); }
+    .badge-warning { background: var(--warning-soft); color: var(--warning); border: 1px solid var(--warning-border); }
+    .badge-success { background: var(--success-soft); color: var(--success); border: 1px solid var(--success-border); }
+    .badge-neutral { background: var(--surface-alt); color: var(--text-muted); border: 1px solid var(--border-strong); }
+    .badge-violet { background: var(--violet-soft); color: var(--violet); border: 1px solid var(--violet-border); }
+    .callout { border-radius: var(--radius); padding: 16px 18px; margin: 18px 0; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-sm); }
+    .callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+    .callout-info { background: var(--primary-soft); border-color: var(--primary-border); }
+    .callout-warn { background: var(--warning-soft); border-color: var(--warning-border); }
+    .callout-danger { background: var(--danger-soft); border-color: var(--danger-border); }
+    .callout-success { background: var(--success-soft); border-color: var(--success-border); }
+    .callout-title { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
+    .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); margin: 16px 0 20px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.8px; text-align: left; }
+    thead { background: var(--surface-alt); border-bottom: 1px solid var(--border-strong); }
+    th { padding: 12px 14px; font-weight: 700; color: var(--text-muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
+    td { padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: #f8fafc; }
+    tr.row-target { background: #f8fbff; }
+    .ip { font-family: var(--font-mono); font-weight: 700; white-space: nowrap; }
+    .port-new { color: var(--primary); font-weight: 800; font-family: var(--font-mono); }
+    .mono { font-family: var(--font-mono); white-space: nowrap; }
+    .decision-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 4px; }
+    .decision-card { background: var(--surface); border: 1px solid var(--border); border-top: 4px solid var(--primary); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow-sm); font-size: 14px; color: var(--text-muted); }
+    .decision-card strong { color: var(--text); display: block; margin-bottom: 4px; font-size: 14.5px; }
+    .decision-card.keep { border-top-color: var(--success); }
+    .decision-card.fix { border-top-color: var(--warning); }
+    .memory-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow-sm); margin-top: 16px; }
+    .memory-header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .memory-title { font-weight: 700; font-size: 14.5px; }
+    .memory-total { font-family: var(--font-mono); font-size: 13px; color: var(--text-muted); }
+    .mem-bar { display: flex; height: 26px; border-radius: 7px; overflow: hidden; background: #e2e8f0; margin-bottom: 14px; }
+    .mem-seg { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11.5px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+    .mem-jvm { background: #2563eb; width: 64.5%; } .mem-pg { background: #0d9488; width: 9.7%; }
+    .mem-os { background: #64748b; width: 9.7%; } .mem-free { background: #cbd5e1; color: #334155; width: 16.1%; }
+    .mem-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--text-muted); }
+    .legend-item { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+    .code-block { background: var(--code-bg); border-radius: var(--radius); overflow: hidden; margin: 14px 0 22px; box-shadow: var(--shadow-sm); border: 1px solid #1e293b; }
+    .code-header { background: var(--code-header); padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid #334155; }
+    .code-lang { font-family: var(--font-mono); font-size: 12px; color: #94a3b8; font-weight: 600; }
+    .copy-btn { background: #334155; color: #f8fafc; border: 1px solid #475569; border-radius: 5px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+    .copy-btn:hover { background: #475569; } .copy-btn.copied { background: #15803d; border-color: #16a34a; }
+    pre { margin: 0; padding: 16px 18px; overflow-x: auto; font-family: var(--font-mono); font-size: 12.8px; line-height: 1.6; color: var(--code-text); }
+    pre code { background: transparent; border: none; padding: 0; color: inherit; font-size: inherit; }
+    pre .c { color: #94a3b8; }
+    .flow-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 16px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+    .flow-step { background: var(--primary-soft); border: 1px solid var(--primary-border); color: var(--primary); font-family: var(--font-mono); font-size: 13px; font-weight: 700; padding: 4px 10px; border-radius: 6px; }
+    .flow-step.from42 { background: var(--violet-soft); border-color: var(--violet-border); color: var(--violet); }
+    .flow-step.quiet { background: var(--surface-alt); border-color: var(--border-strong); color: var(--text-muted); }
+    .flow-arrow { color: var(--text-light); font-weight: 700; }
+    .steps { counter-reset: step; list-style: none; padding: 0; margin: 12px 0 18px; display: flex; flex-direction: column; gap: 8px; }
+    .steps li { counter-increment: step; position: relative; padding: 10px 14px 10px 48px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 14px; }
+    .steps li::before { content: counter(step); position: absolute; left: 12px; top: 9px; width: 24px; height: 24px; border-radius: 6px; background: var(--primary-soft); color: var(--primary); font-weight: 800; font-size: 13px; display: grid; place-items: center; }
+    ul.clean-list { margin: 10px 0 16px; padding-left: 20px; } ul.clean-list li { margin-bottom: 8px; }
+    .night-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    .checklist { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 20px; }
+    .check-item { display: flex; align-items: flex-start; gap: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; cursor: pointer; font-size: 14px; }
+    .check-item:hover { border-color: var(--primary-border); }
+    .check-item input { margin-top: 4px; width: 17px; height: 17px; accent-color: var(--success); cursor: pointer; flex-shrink: 0; }
+    .check-item.checked { background: var(--success-soft); border-color: var(--success-border); }
+    .check-item.checked .check-text { color: var(--text-light); text-decoration: line-through; }
+    .progress { font-size: 12.5px; color: var(--text-muted); font-weight: 600; }
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); padding: 18px 16px; }
+      .main { padding: 24px 16px 60px; }
+      .hero { padding: 24px 20px; } .hero h1 { font-size: 24px; }
+    }
+    @media print {
+      body { background: #fff; font-size: 12px; }
+      .sidebar, .copy-btn, .print-btn { display: none !important; }
+      .layout { display: block; } .main { padding: 0; max-width: 100%; }
+      .hero { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .code-block, .table-wrap, .callout, .memory-card, .check-item { break-inside: avoid; }
+      pre { white-space: pre-wrap; word-break: break-word; }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">BB</div>
+      <div><div class="brand-title">BillBull Infrastructure</div><div class="brand-sub">VPS Consolidation — Night Plan</div></div>
+    </div>
+    <nav aria-label="Document sections">
+      <div class="nav-label">Contents</div>
+      <ul class="nav-list">
+        <li><a href="#overview">Overview &amp; decisions</a></li>
+        <li><a href="#scripts">Scripts</a></li>
+        <li><a href="#today">1. Where things are today</a></li>
+        <li><a href="#findings">2. Findings &amp; how they're handled</a></li>
+        <li><a href="#end-state">3. End state on .119</a></li>
+        <li>
+          <a href="#runbook">Runbook</a>
+          <div class="nav-sub">
+            <a href="#daytime">4. Before Night 1 (daytime)</a>
+            <a href="#night-1">5. Night 1 — prepare .119</a>
+            <a href="#night-2">6. Night 2 — 77.37.54.38 clients</a>
+            <a href="#night-3">7. Night 3 — 77.37.49.42 clients</a>
+          </div>
+        </li>
+        <li><a href="#rollback">8. Rollback</a></li>
+        <li><a href="#after">9. The day after</a></li>
+        <li><a href="#later">10. Later</a></li>
+      </ul>
+    </nav>
+    <div class="sidebar-footer">
+      <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+      <button class="print-btn" onclick="resetChecks()">Reset checklists</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="hero" id="overview">
+      <div class="hero-eyebrow">Infrastructure audit &amp; night runbook</div>
+      <h1>BillBull VPS Consolidation — Night Plan</h1>
+      <p>Surveyed read-only on <strong>2026-11-25</strong>. Nothing has been changed on any server yet.
+        Goal: <strong>every BillBull client</strong> runs on <strong>62.72.59.119</strong> (8 CPU / 32 GB / 400 GB).</p>
+      <div class="meta-strip">
+        <div class="meta-pill"><span>OS</span>Ubuntu 24.04</div>
+        <div class="meta-pill"><span>DB</span>PostgreSQL 16.15</div>
+        <div class="meta-pill"><span>Runtime</span>Java 17.0.21</div>
+        <div class="meta-pill"><span>Commit</span>67004d76</div>
+        <div class="meta-pill"><span>Flyway</span>v137</div>
+        <div class="meta-pill"><span>Clients</span>15 on .119</div>
+      </div>
+    </header>
+
+    <section>
+      <h2><span class="sec-num">✓</span> Decided</h2>
+      <div class="decision-grid">
+        <div class="decision-card"><strong>All BillBull → 62.72.59.119</strong>Every BillBull client, including agi, hilite and max, runs on .119.</div>
+        <div class="decision-card keep"><strong>heystar stays on 77.37.54.38</strong>Not touched. The server stays.</div>
+        <div class="decision-card keep"><strong>GymBios QA stays on 77.37.49.42</strong>Not touched. The server stays.</div>
+        <div class="decision-card keep"><strong>189.72.155.179 unchanged</strong>GymBios production, admin.billbull.app and the <strong style="display:inline;margin:0">test.billbull.app</strong> sandbox stay here; not moved to .119. Also the off-server backup target.</div>
+        <div class="decision-card fix"><strong>agi, hilite &amp; max fixed</strong>Started again on .119 with a clean-stop setting. max also gets a new encryption key and a database upgrade.</div>
+      </div>
+    </section>
+
+    <section id="scripts">
+      <h2><span class="sec-num">⚙</span> Scripts</h2>
+      <p>All in <code>docs/vps-consolidation/scripts/</code>, copied to <code>/root/consolidation</code> on .119.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Script</th><th>Runs on</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>phase0-prepare-119.sh</code></td><td class="mono">.119</td><td>Night 1: backup, SSH keys, swap, Postgres tuning, memory caps, agi, firewall, nightly backup. Each step asks first and can run on its own.</td></tr>
+            <tr><td><code>move-tenant.sh &lt;client&gt; check | move | verify | rollback</code></td><td class="mono">.119</td><td>Moves one client, with checks and rollback. <code>check</code> is read-only.</td></tr>
+            <tr><td><code>nginx-forward.awk</code></td><td>used by move-tenant</td><td>Optional: the old server forwards a moved client to .119 while DNS propagates. Rewrites only that client's own block.</td></tr>
+            <tr><td><code>billbull-nightly-backup.sh</code></td><td class="mono">.119</td><td>Installed by phase 0. Every night: all databases + config + uploads pushed to 189 (7 days kept on .119, 30 on 189).</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="today">
+      <h2><span class="sec-num">1</span> Where things are today</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Server</th><th>BillBull clients</th><th>Not BillBull (left alone)</th></tr></thead>
+          <tbody>
+            <tr class="row-target">
+              <td><div class="ip">62.72.59.119</div><span class="badge badge-target">Target</span></td>
+              <td>royaltools <code>8080</code>, leroyalflowers <code>8081</code>, leroyalgifts <code>8082</code>, demo <code>8083</code>,
+                agi <code>8085</code> <span class="badge badge-warning">stopped</span>, helenz <code>8086</code>, qa <code>8087</code>, geebu <code>8088</code></td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td><div class="ip">77.37.49.42</div><span class="badge badge-success">Stays</span></td>
+              <td>nest <code>8081</code>, albadar <code>8084</code>, hilite <span class="badge badge-warning">stopped</span>,
+                max <span class="badge badge-neutral">disabled, unused</span></td>
+              <td><strong>GymBios QA</strong>: <code>qa.gymbios.com</code>, port 9080, <code>gymbios*</code> DBs, Docker</td>
+            </tr>
+            <tr>
+              <td><div class="ip">77.37.54.38</div><span class="badge badge-success">Stays</span></td>
+              <td>alfahad <code>8081</code>, bikevillage <code>8082</code>, alamwag <code>8083</code></td>
+              <td><strong>heystar</strong> <code>hf-tcp-gateway-service</code> (8080, 10010, 10011)</td>
+            </tr>
+            <tr>
+              <td><div class="ip">189.72.155.179</div><span class="badge badge-success">Backup target</span></td>
+              <td>admin platform, <code>test.billbull.app</code> sandbox — both stay here</td>
+              <td>GymBios production</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout callout-info">
+        <div class="callout-title">Moving a client is a copy, not an upgrade</div>
+        <p>Every BillBull server runs the same code (commit <code>67004d76</code>, jar built 2026-11-13), PostgreSQL 16.15 and Flyway 137.
+          The databases are small (17–47 MB), so each client is down for about <strong>10 minutes</strong>.</p>
+      </div>
+    </section>
+
+    <section id="findings">
+      <h2><span class="sec-num">2</span> What the survey found, and how the plan handles it</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Finding</th><th>Handled by</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td><span class="badge badge-danger">Top risk</span> <strong>No BillBull backups on any server</strong></td><td>Daytime: full safety backup copied to 189. Night 1: nightly backup to 189 at 22:30 UTC</td></tr>
+            <tr><td>2</td><td><strong>agi and hilite were not broken.</strong> Each was stopped by a person (agi 2026-11-24 06:19 UTC, hilite 2026-11-17 during maintenance). Java exits with code 143 on stop, which systemd marks as "failed". Both DBs are healthy at Flyway 137</td><td>agi started on Night 1, hilite moved on Night 3. Every unit gets <code>SuccessExitStatus=143</code></td></tr>
+            <tr><td>3</td><td>Java has no memory limit (each JVM may grow to 8 GB) and there's no swap</td><td><code>-Xmx1g</code> (1.5 GB for royaltools, leroyalflowers, leroyalgifts) + 4 GB swap</td></tr>
+            <tr><td>4</td><td>Postgres <code>max_connections=100</code>, but 15 clients × pool 25 = 375</td><td><code>max_connections=200</code>, pool 10 per client (<code>SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE</code>)</td></tr>
+            <tr><td>5</td><td><span class="badge badge-warning">Security</span> Backends on .119 are reachable from the internet directly (<code>*:8080-8088</code>, ufw off)</td><td>ufw: only 22, 80, 443</td></tr>
+            <tr><td>6</td><td>Old servers use ports that are already taken on .119</td><td>New ports 8089–8094 via <code>SERVER_PORT</code> in a separate <code>&lt;tenant&gt;-119.env</code>; copied env files stay byte-identical</td></tr>
+            <tr><td>7</td><td><span class="badge badge-danger">Never restore</span> Old DB copies on .42 have the same names as live .119 DBs (<code>billbull_helenz</code>, <code>billbull_geebu</code>, <code>billbull_agi</code>)</td><td>The script moves only the named databases and <strong>refuses to overwrite</strong> an existing one</td></tr>
+            <tr><td>8</td><td>Uploads: .42 clients share one folder, .38 clients use <code>uploads/&lt;tenant&gt;/</code></td><td>Merged into the .119 uploads folder. Files are UUID-named; the script stops if any same-named file differs</td></tr>
+            <tr><td>9</td><td>Database logins</td><td><span class="badge badge-success">Already tested</span> The <code>billbull</code> role password (.38 clients) and the <code>postgres</code> password (.42 clients) both log in on .119 today. No password changes needed</td></tr>
+            <tr><td>10</td><td>alfahad's DB has no Flyway history table</td><td>Same jar, same env, same data: it behaves exactly as it does today. Nothing to change</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="end-state">
+      <h2><span class="sec-num">3</span> End state on 62.72.59.119</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Client</th><th>Port</th><th>Heap</th><th>Comes from</th><th>Night</th></tr></thead>
+          <tbody>
+            <tr><td><strong>royaltools</strong></td><td class="mono">8080</td><td>1.5 GB</td><td>already here</td><td>1 <span class="badge badge-neutral">limits only</span></td></tr>
+            <tr><td><strong>leroyalflowers</strong></td><td class="mono">8081</td><td>1.5 GB</td><td>already here</td><td>1</td></tr>
+            <tr><td><strong>leroyalgifts</strong></td><td class="mono">8082</td><td>1.5 GB</td><td>already here</td><td>1</td></tr>
+            <tr><td><strong>demo</strong></td><td class="mono">8083</td><td>1 GB</td><td>already here</td><td>1</td></tr>
+            <tr><td><strong>agi</strong></td><td class="mono">8085</td><td>1 GB</td><td>already here, started again</td><td>1</td></tr>
+            <tr><td><strong>helenz</strong></td><td class="mono">8086</td><td>1 GB</td><td>already here</td><td>1</td></tr>
+            <tr><td><strong>qa</strong></td><td class="mono">8087</td><td>1 GB</td><td>already here</td><td>1</td></tr>
+            <tr><td><strong>geebu</strong></td><td class="mono">8088</td><td>1 GB</td><td>already here</td><td>1</td></tr>
+            <tr><td><strong>nest</strong></td><td><span class="port-new">8089</span></td><td>1 GB</td><td class="mono">77.37.49.42</td><td>3</td></tr>
+            <tr><td><strong>albadar</strong></td><td><span class="port-new">8090</span></td><td>1 GB</td><td class="mono">77.37.49.42</td><td>3</td></tr>
+            <tr><td><strong>alfahad</strong></td><td><span class="port-new">8091</span></td><td>1 GB</td><td class="mono">77.37.54.38</td><td>2</td></tr>
+            <tr><td><strong>bikevillage</strong></td><td><span class="port-new">8092</span></td><td>1 GB</td><td class="mono">77.37.54.38</td><td>2</td></tr>
+            <tr><td><strong>alamwag</strong></td><td><span class="port-new">8093</span></td><td>1 GB</td><td class="mono">77.37.54.38</td><td>2</td></tr>
+            <tr><td><strong>hilite</strong></td><td><span class="port-new">8094</span></td><td>1 GB</td><td class="mono">77.37.49.42</td><td>3</td></tr>
+            <tr><td><strong>max</strong></td><td><span class="port-new">8095</span></td><td>1 GB</td><td><span class="mono">77.37.49.42</span> (unused; DB at Flyway V38, new <code>EMAIL_ENC_KEY</code>)</td><td>3</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="memory-card">
+        <div class="memory-header">
+          <div class="memory-title">Projected memory on 62.72.59.119</div>
+          <div class="memory-total">~27 GB used / 31 GB RAM (+ 4 GB swap)</div>
+        </div>
+        <div class="mem-bar" role="img" aria-label="Memory: 21 GB JVMs, 3 GB Postgres, 3 GB OS and Chromium, 4 GB free">
+          <div class="mem-seg mem-jvm" style="width:67.7%">15 JVMs (~21 GB)</div>
+          <div class="mem-seg mem-pg">PG ~3</div>
+          <div class="mem-seg mem-os">OS ~3</div>
+          <div class="mem-seg mem-free" style="width:12.9%">~4 free</div>
+        </div>
+        <div class="mem-legend">
+          <div class="legend-item"><span class="dot" style="background:#2563eb"></span>15 JVMs ≈ 21 GB</div>
+          <div class="legend-item"><span class="dot" style="background:#0d9488"></span>PostgreSQL (shared_buffers 2 GB) ≈ 3 GB</div>
+          <div class="legend-item"><span class="dot" style="background:#64748b"></span>OS / Chromium ≈ 3 GB</div>
+          <div class="legend-item"><span class="dot" style="background:#cbd5e1"></span>Headroom ≈ 4 GB + 4 GB swap</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="runbook">
+      <h2><span class="sec-num">4</span> Runbook</h2>
+
+      <h3 id="daytime">Before Night 1 <span class="badge badge-success">daytime · no downtime</span></h3>
+      <div class="checklist" data-group="day">
+        <label class="check-item"><input type="checkbox" data-key="day-1"><span class="check-text"><strong>Lower the DNS TTL to 300</strong> in Hostinger hPanel (billbull.app uses Hostinger's <code>dns-parking.com</code> nameservers) for <code>nest</code>, <code>albadar</code>, <code>hilite</code>, <code>max</code>, <code>alfahad</code>, <code>bikevillage</code>, <code>alamwag</code>. Do it at least as long before the move as the current TTL (check the TTL column; it's often several hours).</span></label>
+        <label class="check-item"><input type="checkbox" data-key="day-2"><span class="check-text"><strong>Tell the 5 moving shops in use</strong> (hilite and max have no active shop): "maintenance tonight after closing, about 10 minutes, nothing to change on your side". Tills, the print agent and BillBull POS desktop all use <code>&lt;client&gt;.billbull.app</code>, not an IP.</span></label>
+        <label class="check-item"><input type="checkbox" data-key="day-3"><span class="check-text"><strong>Copy the scripts to .119</strong> (command below).</span></label>
+        <label class="check-item"><input type="checkbox" data-key="day-4"><span class="check-text"><strong>Run the no-downtime steps</strong> on .119: backup, sshkeys, offsite, swap.</span></label>
+        <label class="check-item"><input type="checkbox" data-key="day-5"><span class="check-text"><strong>Run <code>check</code> for all 7 moving clients.</strong> Each must end with "pre-flight passed". It's read-only on all servers.</span></label>
+      </div>
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">bash · this PC (Git Bash) — asks for the root password</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>scp -r docs/vps-consolidation/scripts root@62.72.59.119:/root/consolidation
+ssh root@62.72.59.119 'chmod +x /root/consolidation/*.sh'</code></pre>
+      </div>
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">bash · on 62.72.59.119</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>cd /root/consolidation
+./phase0-prepare-119.sh backup     <span class="c"># full safety backup (~2 min)</span>
+./phase0-prepare-119.sh sshkeys    <span class="c"># asks each other server's root password once</span>
+./phase0-prepare-119.sh offsite    <span class="c"># copies the backup to 189, verifies checksums</span>
+./phase0-prepare-119.sh swap
+for t in alamwag bikevillage alfahad albadar nest hilite max; do ./move-tenant.sh $t check; done</code></pre>
+      </div>
+
+      <h3 id="night-1">Night 1 — prepare .119 <span class="badge badge-target">~45 min · each .119 client blips ~1 min once</span></h3>
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">bash · on 62.72.59.119</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>cd /root/consolidation
+./phase0-prepare-119.sh postgres   <span class="c"># Postgres restart, a few seconds</span>
+./phase0-prepare-119.sh jvm        <span class="c"># restarts the running .119 clients one at a time, waits for each</span>
+./phase0-prepare-119.sh agi        <span class="c"># agi back online (DNS already points here)</span>
+./phase0-prepare-119.sh firewall
+./phase0-prepare-119.sh nightly    <span class="c"># installs + runs the first nightly backup to 189</span>
+./phase0-prepare-119.sh status</code></pre>
+      </div>
+      <div class="checklist" data-group="n1">
+        <label class="check-item"><input type="checkbox" data-key="n1-1"><span class="check-text">postgres → shows <code>max_connections=200</code>, <code>shared_buffers=2GB</code></span></label>
+        <label class="check-item"><input type="checkbox" data-key="n1-2"><span class="check-text">jvm → every running client "listening" again</span></label>
+        <label class="check-item"><input type="checkbox" data-key="n1-3"><span class="check-text">agi → starts and answers on 8085</span></label>
+        <label class="check-item"><input type="checkbox" data-key="n1-4"><span class="check-text">firewall on, SSH still works (open a <em>second</em> SSH session before closing the first)</span></label>
+        <label class="check-item"><input type="checkbox" data-key="n1-5"><span class="check-text">nightly → <code>end status=0</code></span></label>
+        <label class="check-item"><input type="checkbox" data-key="n1-6"><span class="check-text">royaltools, leroyalflowers, agi: log in and print</span></label>
+      </div>
+
+      <h3 id="night-2">Night 2 — the three 77.37.54.38 clients <span class="badge badge-target">~25 min each · ~10 min downtime</span></h3>
+      <div class="flow-strip" aria-label="Night 2 order">
+        <span style="font-size:12.5px;font-weight:700;color:var(--text-muted);margin-right:4px;">Order:</span>
+        <span class="flow-step">alamwag</span><span class="flow-arrow">→</span>
+        <span class="flow-step">bikevillage</span><span class="flow-arrow">→</span>
+        <span class="flow-step">alfahad</span>
+      </div>
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">bash · on 62.72.59.119 (repeat per client)</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>./move-tenant.sh alamwag move</code></pre>
+      </div>
+      <p>The script runs the pre-flight again and asks you to type the client name. Then it:</p>
+      <ol class="steps">
+        <li>stops and disables the client on the old server (heystar untouched);</li>
+        <li>dumps the database, copies it, restores it, and compares the row count of every table;</li>
+        <li>copies the env files byte-for-byte, the Let's Encrypt certificate and the uploads;</li>
+        <li>writes the systemd unit and starts it, waits for the port and checks the Flyway version;</li>
+        <li>adds the nginx block, tests with <code>nginx -t</code>, reloads, and tests the site locally;</li>
+        <li>offers to make the old server forward this client to .119 during DNS propagation (recommended: <code>y</code>).</li>
+      </ol>
+      <div class="callout callout-warn">
+        <div class="callout-title">Then, by hand, for each client</div>
+        <ul class="clean-list">
+          <li>Hostinger DNS: change the A record for the client to <strong>62.72.59.119</strong>.</li>
+          <li>Log in, search a product, do one POS sale and print, open an A4 PDF, check the logo.</li>
+          <li>After ~15 minutes: <code>./move-tenant.sh &lt;client&gt; verify</code>. This checks DNS, HTTPS, certificate renewal and recent errors.</li>
+        </ul>
+      </div>
+      <div class="checklist" data-group="n2">
+        <label class="check-item"><input type="checkbox" data-key="n2-1"><span class="check-text"><strong>alamwag</strong> — move · DNS → .119 · tested · verify</span></label>
+        <label class="check-item"><input type="checkbox" data-key="n2-2"><span class="check-text"><strong>bikevillage</strong> — move · DNS → .119 · tested · verify</span></label>
+        <label class="check-item"><input type="checkbox" data-key="n2-3"><span class="check-text"><strong>alfahad</strong> — move · DNS → .119 · tested · verify</span></label>
+      </div>
+
+      <h3 id="night-3">Night 3 — the 77.37.49.42 clients <span class="badge badge-violet">same steps as Night 2</span></h3>
+      <div class="flow-strip" aria-label="Night 3 order">
+        <span style="font-size:12.5px;font-weight:700;color:var(--text-muted);margin-right:4px;">Order:</span>
+        <span class="flow-step from42">hilite</span><span class="flow-arrow">→</span>
+        <span class="flow-step from42">max</span><span class="flow-arrow">→</span>
+        <span class="flow-step from42">albadar</span><span class="flow-arrow">→</span>
+        <span class="flow-step from42">nest</span>
+      </div>
+      <p><strong>hilite</strong> and <strong>max</strong> first: no shop uses them, so nobody is affected.</p>
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">bash · on 62.72.59.119 (DNS + test + verify after each, as on Night 2)</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>./move-tenant.sh hilite move
+./move-tenant.sh max move       <span class="c"># first start runs ~100 migrations, waits up to 15 min</span>
+./move-tenant.sh albadar move
+./move-tenant.sh nest move</code></pre>
+      </div>
+      <div class="callout callout-warn">
+        <div class="callout-title">max is different in two ways</div>
+        <ul class="clean-list">
+          <li>It <strong>generates <code>/etc/billbull/max.env</code> with a new <code>EMAIL_ENC_KEY</code></strong>, because max has no env file on the old server and the current code refuses to start without one. If max ever stored an SMTP password or WhatsApp token, re-enter it in Settings after the move.</li>
+          <li>Its <strong>first start runs about 100 migrations</strong> (V38 → 137). If it fails, no shop is affected: the original <code>billbull_max</code> on 77.37.49.42 is only read, never changed. Run <code>./move-tenant.sh max rollback</code> (it leaves max disabled on the old server), keep the log from <code>/root/backups/move/</code>, and try again.</li>
+        </ul>
+      </div>
+      <div class="callout callout-success">
+        <div class="callout-title">GymBios QA on 77.37.49.42 isn't touched</div>
+        <p>The only things the script does there are stop/disable <code>billbull-&lt;client&gt;</code>, read its DB, files and certificate, and optionally
+          rewrite that client's own nginx block with a graceful reload (open connections are kept). Answer <code>n</code> to the forward question to skip even that.
+          If Night 2 goes smoothly, Night 3 can follow on the same night.</p>
+      </div>
+      <div class="checklist" data-group="n3">
+        <label class="check-item"><input type="checkbox" data-key="n3-1"><span class="check-text"><strong>hilite</strong> — move · DNS → .119 · tested · verify</span></label>
+        <label class="check-item"><input type="checkbox" data-key="n3-4"><span class="check-text"><strong>max</strong> — move · DNS → .119 · tested · verify</span></label>
+        <label class="check-item"><input type="checkbox" data-key="n3-2"><span class="check-text"><strong>albadar</strong> — move · DNS → .119 · tested · verify</span></label>
+        <label class="check-item"><input type="checkbox" data-key="n3-3"><span class="check-text"><strong>nest</strong> — move · DNS → .119 · tested · verify</span></label>
+      </div>
+    </section>
+
+    <section id="rollback">
+      <h2><span class="sec-num">8</span> Rollback (any client)</h2>
+      <div class="code-block">
+        <div class="code-header"><span class="code-lang">bash · on 62.72.59.119</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <pre><code>./move-tenant.sh &lt;client&gt; rollback</code></pre>
+      </div>
+      <div class="callout callout-danger">
+        <div class="callout-title">Decide within the first hour</div>
+        <p>Rollback saves a dump of the .119 copy (so nothing is lost), renames that database, removes the unit and nginx block,
+          restores the old server's nginx file and starts the client on the old server again. Then switch the DNS record back.
+          Sales taken on .119 after the move are in that dump and are <strong>not</strong> copied back automatically.</p>
+      </div>
+    </section>
+
+    <section id="after">
+      <h2><span class="sec-num">9</span> The day after each night</h2>
+      <ul class="clean-list">
+        <li><code>./phase0-prepare-119.sh status</code>: memory per client, swap use, Postgres connections.</li>
+        <li><code>journalctl -u 'billbull-*' --since yesterday | grep -c OutOfMemoryError</code> must be <strong>0</strong>. If not, raise that client's <code>-Xmx</code> in
+          <code>/etc/systemd/system/billbull-&lt;t&gt;.service.d/zz-consolidation.conf</code> (or its unit for moved clients), then run <code>systemctl daemon-reload</code> and restart it after hours.</li>
+        <li><code>tail /var/log/billbull-backup.log</code> should show <code>end status=0</code>, and on 189, <code>ls /root/backups/billbull-119</code>.</li>
+        <li>After 7 quiet days: delete <code>/root/backups/move/*.dump</code> on the old servers. The disabled BillBull units and forwarding nginx blocks there can stay or be removed. heystar and GymBios QA keep running there.</li>
+      </ul>
+    </section>
+
+    <section id="later">
+      <h2><span class="sec-num">10</span> Later (not part of these nights)</h2>
+      <ul class="clean-list">
+        <li><strong>Change the root password</strong>, which is shared and the same on all four servers, and move to SSH keys.</li>
+        <li><strong>admin.billbull.app:</strong> when each client is connected, its agent URL is <code>http://127.0.0.1:&lt;port&gt;</code> from the end-state table.</li>
+      </ul>
+    </section>
+  </main>
+</div>
+
+<script>
+  function copyCode(button) {
+    const text = button.closest('.code-block').querySelector('pre').innerText;
+    navigator.clipboard.writeText(text).then(() => {
+      const original = button.textContent;
+      button.textContent = 'Copied'; button.classList.add('copied');
+      setTimeout(() => { button.textContent = original; button.classList.remove('copied'); }, 1600);
+    });
+  }
+  const PREFIX = 'billbull_consolidation_';
+  function store(key, val) { try { localStorage.setItem(PREFIX + key, val); } catch (e) {} }
+  function load(key) { try { return localStorage.getItem(PREFIX + key); } catch (e) { return null; } }
+  function paint(cb) { cb.closest('.check-item').classList.toggle('checked', cb.checked); }
+  function resetChecks() {
+    document.querySelectorAll('.check-item input').forEach(cb => { cb.checked = false; paint(cb); store(cb.dataset.key, '0'); });
+  }
+  document.querySelectorAll('.check-item input').forEach(cb => {
+    if (load(cb.dataset.key) === '1') cb.checked = true;
+    paint(cb);
+    cb.addEventListener('change', () => { paint(cb); store(cb.dataset.key, cb.checked ? '1' : '0'); });
+  });
+</script>
+</body>
+</html>

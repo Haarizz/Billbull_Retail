@@ -73,6 +73,14 @@ public class GrnController {
         service.delete(id);
     }
 
+    /** Where each line would be put away, for the GRN editor. Read-only. */
+    @PostMapping("/location-preview")
+    public com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Response locationPreview(
+            @RequestBody com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Request req) {
+        modulePermissionService.requireCanView(MODULE);
+        return service.previewLocations(req);
+    }
+
     /* QC FLOW */
 
     @PostMapping("/{id}/submit-qc")

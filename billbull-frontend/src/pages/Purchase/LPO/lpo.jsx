@@ -110,8 +110,15 @@ import {
   approveLpo,
   rejectLpo,
   createLpoAdvancePayment,
-  getLpoPaymentVouchers
+  getLpoPaymentVouchers,
+  previewLpoLocations
 } from '../../../api/lpoApi';
+import useReceivingLocationPreview from '../../../hooks/useReceivingLocationPreview';
+import {
+  receivingLocationError,
+  receivingLocationHint,
+  partialLocationMessage
+} from '../../../utils/receivingLocation';
 import api from '@billbull/shared/api/axiosConfig';
 import { approvalWorkflowApi } from '../../../api/purchase/approvalWorkflowApi';
 import { getVendors } from '../../../api/vendorsApi';
@@ -1049,6 +1056,16 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
   const [binList, setBinList] = useState([]);
   const [locationError, setLocationError] = useState(null);
 
+  // Location control of the delivery warehouse. An LPO only proposes a location; only the
+  // legacy "pick a bin on every receipt" mode still requires the full zone/rack/bin here.
+  const { locationMode, resetForWarehouseChange } = useReceivingLocationPreview({
+    previewFn: previewLpoLocations,
+    formData: { warehouseId: formData.warehouseId, binId: formData.binId },
+    items: [],
+    enabled: !isReadOnly,
+    initialMode: initialData?.locationControl || null
+  });
+
   const { defaultBranch, activeBranch } = useBranch();
   // Products without their own Purchase Tax fall back to this document's branch default.
   const branchDefaultPurchaseTaxRate = useBranchPurchaseTaxDefault(initialData?.branchId ?? activeBranch?.id ?? defaultBranch?.id);
@@ -1420,11 +1437,7 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
         binId: formData.binId,
         items: mapItemsToRequest(calculations.calculatedItems)
       };
-      const locErr = !formData.warehouseId ? "Select a warehouse to continue"
-        : !formData.zoneId ? "Select a zone within the warehouse"
-        : !formData.locatorId ? "Select a locator (aisle / rack)"
-        : !formData.binId ? "Select a bin to complete the delivery location"
-        : null;
+      const locErr = receivingLocationError(formData, locationMode);
       if (locErr) {
         setLocationError(locErr);
         locationSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1475,11 +1488,7 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
         items: mapItemsToRequest(calculations.calculatedItems)
       };
 
-      const locErr = !formData.warehouseId ? "Select a warehouse to continue"
-        : !formData.zoneId ? "Select a zone within the warehouse"
-        : !formData.locatorId ? "Select a locator (aisle / rack)"
-        : !formData.binId ? "Select a bin to complete the delivery location"
-        : null;
+      const locErr = receivingLocationError(formData, locationMode);
       if (locErr) {
         setLocationError(locErr);
         locationSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1508,6 +1517,8 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
   };
 
   const handleLocationChange = (payload) => {
+    const sameWarehouse = String(payload.warehouseId || '') === String(formData.warehouseId || '');
+    if (!sameWarehouse) resetForWarehouseChange();
     setFormData(prev => ({
       ...prev,
       warehouseId: payload.warehouseId,
@@ -1516,11 +1527,8 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
       locatorId: payload.locatorId,
       binId: payload.binId
     }));
-    if (payload.binId) setLocationError(null);
-    else if (payload.locatorId) setLocationError("Select a bin to complete the location");
-    else if (payload.zoneId) setLocationError("Select a locator, then a bin");
-    else if (payload.warehouseId) setLocationError("Select a zone, locator, and bin");
-    else setLocationError(null);
+    // Only the legacy "pick a bin on every receipt" mode insists on the full path here.
+    setLocationError(partialLocationMessage(payload, locationMode, { sameWarehouse }));
   };
 
   return (
@@ -1661,7 +1669,9 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
               <label className="text-xs font-medium mb-1 flex items-center gap-1">
                 <span className={locationError ? 'text-red-600' : 'text-slate-500'}>Delivery Location</span>
                 {locationError && <span className="text-red-500">*</span>}
-                {!formData.binId && !locationError && <span className="text-slate-400 font-normal">(bin required)</span>}
+                {!formData.binId && !locationError && receivingLocationHint(locationMode) && (
+                  <span className="text-slate-400 font-normal">{receivingLocationHint(locationMode)}</span>
+                )}
               </label>
               <LocationSelector
                 value={{

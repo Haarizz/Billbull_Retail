@@ -75,6 +75,7 @@ public class ProductService {
     private final com.billbull.backend.inventory.scope.MasterDataBranchService masterBranch;
     private final com.billbull.backend.inventory.warehouse.WarehouseStockService warehouseStockService;
     private final com.billbull.backend.inventory.category.ProductCategoryService categoryService;
+    private final com.billbull.backend.inventory.warehouse.ProductHomeBinService homeBinService;
 
     public ProductService(
             ProductRepository productRepo,
@@ -104,7 +105,8 @@ public class ProductService {
             com.billbull.backend.inventory.scope.InventoryBranchScopeResolver branchScopeResolver,
             com.billbull.backend.inventory.scope.MasterDataBranchService masterBranch,
             @org.springframework.context.annotation.Lazy com.billbull.backend.inventory.warehouse.WarehouseStockService warehouseStockService,
-            com.billbull.backend.inventory.category.ProductCategoryService categoryService) {
+            com.billbull.backend.inventory.category.ProductCategoryService categoryService,
+            @org.springframework.context.annotation.Lazy com.billbull.backend.inventory.warehouse.ProductHomeBinService homeBinService) {
         this.productRepo = productRepo;
         this.pricingRepo = pricingRepo;
         this.branchPricingRepo = branchPricingRepo;
@@ -133,6 +135,7 @@ public class ProductService {
         this.masterBranch = masterBranch;
         this.warehouseStockService = warehouseStockService;
         this.categoryService = categoryService;
+        this.homeBinService = homeBinService;
     }
 
     /**
@@ -687,6 +690,8 @@ public class ProductService {
 
         ProductInventoryPolicy inventory = inventoryRepo.findByProductId(product.getId())
                 .orElse(new ProductInventoryPolicy());
+        // Primary home bin before this save, so product_home_bins can follow a change.
+        com.billbull.backend.inventory.warehouse.Bin previousHomeBin = inventory.getBin();
 
         inventory.setProduct(product);
         inventory.setReorderLevel(reqInventory.getReorderLevel());
@@ -752,6 +757,10 @@ public class ProductService {
         }
 
         inventoryRepo.save(inventory);
+        if (homeBinService != null) {
+            // The form's bin is the product's home bin in that bin's warehouse.
+            homeBinService.syncPrimary(product, previousHomeBin, inventory.getBin());
+        }
 
         // Pass packings to the inventory object for the loop below (since we use
         // 'inventory' variable name)

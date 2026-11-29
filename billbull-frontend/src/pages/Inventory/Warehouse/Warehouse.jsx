@@ -12,6 +12,8 @@ import { hasRole } from '@billbull/shared/api/auth';
 import { useBranch } from '@billbull/shared/context/BranchContext';
 import { getZones, createZone, updateZone, deleteZone, getLocators, createLocator, updateLocator, deleteLocator, getBins, createBin, updateBin, deleteBin, getBinStock, addBinStock, deleteBinStock } from '../../../api/warehouseLocationApi';
 import { getListSerialNumber } from '../../../utils/serialNumbering';
+import { getInventorySettings, updateInventorySettings } from '../../../api/inventorySettingsApi';
+import { INHERIT_LOCATION_MODE, LOCATION_MODE_OPTIONS, locationModeLabel, locationModeHint } from '../../../constants/locationControl';
 import PaginationFooter from '../../../components/common/PaginationFooter';
 
 // Batch-tracked stock is one row per unit, so an opening-stock bin holds thousands of rows.
@@ -187,7 +189,8 @@ const DataTable = ({ cols, rows, empty }) => (
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const createWarehouseForm = (branchId = '') => ({
   name: '', type: 'Warehouse', address: '', status: 'Active', capacity: 0, utilization: 0,
-  branchId: branchId ? String(branchId) : ''
+  branchId: branchId ? String(branchId) : '',
+  locationControl: INHERIT_LOCATION_MODE
 });
 
 const buildWarehousePayload = (form, fallbackBranchId = null) => ({
@@ -197,7 +200,9 @@ const buildWarehousePayload = (form, fallbackBranchId = null) => ({
   status: form.status || 'Active',
   capacity: Number.isFinite(Number(form.capacity)) ? Number(form.capacity) : 0,
   utilization: Number.isFinite(Number(form.utilization)) ? Number(form.utilization) : 0,
-  branchId: form.branchId ? Number(form.branchId) : fallbackBranchId || null
+  branchId: form.branchId ? Number(form.branchId) : fallbackBranchId || null,
+  // INHERIT clears the warehouse override; the backend leaves it unchanged when absent.
+  locationControl: form.locationControl || INHERIT_LOCATION_MODE
 });
 
 const extractErrorMessage = (error, fallback) =>
@@ -226,6 +231,28 @@ const Warehouse = () => {
     fetchWarehousesAndExpand();
   }, [activeBranchId]);
   useEffect(() => { fetchBranches(); }, []);
+
+  // Tenant-wide location control default (Inventory Settings). Warehouses can override it.
+  const [defaultLocationControl, setDefaultLocationControl] = useState(null);
+  const [savingLocationDefault, setSavingLocationDefault] = useState(false);
+  useEffect(() => {
+    getInventorySettings()
+      .then(s => setDefaultLocationControl(s?.defaultLocationControl || null))
+      .catch(() => {});
+  }, []);
+  const handleDefaultLocationControlChange = async (mode) => {
+    setSavingLocationDefault(true);
+    try {
+      const saved = await updateInventorySettings({ defaultLocationControl: mode });
+      setDefaultLocationControl(saved?.defaultLocationControl || mode);
+      toast.success('Default bin control updated');
+      await fetchWarehousesAndExpand();
+    } catch (e) {
+      toast.error(extractErrorMessage(e, 'Failed to update the default bin control'));
+    } finally {
+      setSavingLocationDefault(false);
+    }
+  };
   useEffect(() => {
     if (modal.type === 'warehouse' && !modal.editing && !form.branchId && defaultBranch?.id) {
       setForm(prev => ({ ...prev, branchId: String(defaultBranch.id) }));
@@ -299,7 +326,7 @@ const Warehouse = () => {
   const openModal = (type, item = null) => {
     setModal({ type, editing: item });
     if (type === 'warehouse') {
-      setForm(item ? { ...item, capacity: item.capacity ?? 0, utilization: item.utilization ?? 0, branchId: item.branchId ? String(item.branchId) : (defaultBranch?.id ? String(defaultBranch.id) : '') } : createWarehouseForm(defaultBranch?.id));
+      setForm(item ? { ...item, capacity: item.capacity ?? 0, utilization: item.utilization ?? 0, locationControl: item.locationControl || INHERIT_LOCATION_MODE, branchId: item.branchId ? String(item.branchId) : (defaultBranch?.id ? String(defaultBranch.id) : '') } : createWarehouseForm(defaultBranch?.id));
     }
     if (type === 'zone')    setForm(item || { code: '', name: '', description: '', zoneType: 'Storage', status: 'Active' });
     if (type === 'locator') setForm(item || { code: '', name: '', aisleNumber: '', rackNumber: '', status: 'Active' });
@@ -337,22 +364,22 @@ const Warehouse = () => {
   const handleDeleteWarehouse = async (id) => {
     if (!confirm('Delete this warehouse? This cannot be undone.')) return;
     try { await deleteWarehouse(id); fetchWarehousesAndExpand(); if (selected.item?.id === id) setSelected({ type: null, item: null, parentId: null }); }
-    catch { toast.error('Failed to delete warehouse.'); }
+    catch (e) { toast.error(e?.response?.data?.message || 'Failed to delete warehouse.'); }
   };
   const handleDeleteZone = async (warehouseId, zoneId) => {
     if (!confirm('Delete this zone?')) return;
     try { await deleteZone(warehouseId, zoneId); setZones(p => ({ ...p, [warehouseId]: null })); fetchZones(warehouseId); if (selected.item?.id === zoneId) setSelected({ type: null, item: null, parentId: null }); }
-    catch { toast.error('Failed to delete zone.'); }
+    catch (e) { toast.error(e?.response?.data?.message || 'Failed to delete zone.'); }
   };
   const handleDeleteLocator = async (zoneId, locatorId) => {
     if (!confirm('Delete this locator?')) return;
     try { await deleteLocator(zoneId, locatorId); setLocators(p => ({ ...p, [zoneId]: null })); fetchLocators(zoneId); if (selected.item?.id === locatorId) setSelected({ type: null, item: null, parentId: null }); }
-    catch { toast.error('Failed to delete locator.'); }
+    catch (e) { toast.error(e?.response?.data?.message || 'Failed to delete locator.'); }
   };
   const handleDeleteBin = async (locatorId, binId) => {
     if (!confirm('Delete this bin?')) return;
     try { await deleteBin(locatorId, binId); setBins(p => ({ ...p, [locatorId]: null })); fetchBins(locatorId); if (selected.item?.id === binId) setSelected({ type: null, item: null, parentId: null }); }
-    catch { toast.error('Failed to delete bin.'); }
+    catch (e) { toast.error(e?.response?.data?.message || 'Failed to delete bin.'); }
   };
 
   const tabs = [
@@ -390,6 +417,20 @@ const Warehouse = () => {
             <p className="text-xs text-slate-500 mt-1">Manage warehouse hierarchy: zones, locators &amp; bins</p>
           </div>
           <div className="flex items-center gap-2">
+            {isAdmin && defaultLocationControl && (
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-500" title={locationModeHint(defaultLocationControl)}>
+                <Box className="h-3.5 w-3.5 text-slate-400" />
+                <span className="whitespace-nowrap">Default bin control</span>
+                <select
+                  value={defaultLocationControl}
+                  disabled={savingLocationDefault}
+                  onChange={e => handleDefaultLocationControlChange(e.target.value)}
+                  className="h-9 border border-slate-200 rounded-lg px-2 text-xs text-slate-700 bg-white cursor-pointer disabled:opacity-60"
+                >
+                  {LOCATION_MODE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+            )}
             <button
               onClick={fetchWarehousesAndExpand}
               className="h-9 px-3 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
@@ -610,6 +651,19 @@ const Warehouse = () => {
           <FormField label="Capacity (sqft)">
             <input type="number" value={form.capacity || ''} onChange={e => setForm({ ...form, capacity: parseInt(e.target.value) || 0 })} className={inputCls} placeholder="5000" />
           </FormField>
+          <FormField label="Bin control on receipts">
+            <select value={form.locationControl || INHERIT_LOCATION_MODE} onChange={e => setForm({ ...form, locationControl: e.target.value })} className={selectCls}>
+              <option value={INHERIT_LOCATION_MODE}>
+                Use default{defaultLocationControl ? ` (${locationModeLabel(defaultLocationControl)})` : ''}
+              </option>
+              {LOCATION_MODE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <p className="text-[11px] text-slate-400 mt-1">
+              {locationModeHint(form.locationControl && form.locationControl !== INHERIT_LOCATION_MODE
+                ? form.locationControl
+                : defaultLocationControl)}
+            </p>
+          </FormField>
           <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
             <button onClick={closeModal} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg transition-colors">Cancel</button>
             <button onClick={handleSave} className="px-5 py-2 text-sm font-bold text-slate-900 bg-[#F5C742] hover:bg-[#E5B732] rounded-lg transition-colors">
@@ -740,6 +794,12 @@ const WarehouseDetail = ({ warehouse, zones, onEdit, onDelete, onAddZone, onEdit
               </div>
               <p className="text-xs text-slate-500">{warehouse.type || 'Warehouse'} · {warehouse.address || 'No address'}</p>
               {warehouse.branchName && <p className="text-xs text-slate-400 mt-0.5">Branch: {warehouse.branchName}</p>}
+              {warehouse.effectiveLocationControl && (
+                <p className="text-xs text-slate-400 mt-0.5" title={locationModeHint(warehouse.effectiveLocationControl)}>
+                  Bin control: {locationModeLabel(warehouse.effectiveLocationControl)}
+                  {!warehouse.locationControl && ' (default)'}
+                </p>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">

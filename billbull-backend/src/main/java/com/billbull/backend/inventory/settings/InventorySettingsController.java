@@ -29,7 +29,7 @@ public class InventorySettingsController {
     }
 
     @PutMapping
-    public ResponseEntity<InventorySettings> saveSettings(@RequestBody InventorySettings settings) {
+    public ResponseEntity<InventorySettings> saveSettings(@RequestBody java.util.Map<String, Object> settings) {
         modulePermissionService.requireCanEdit(MODULE);
         return ResponseEntity.ok(service.saveSettings(settings));
     }

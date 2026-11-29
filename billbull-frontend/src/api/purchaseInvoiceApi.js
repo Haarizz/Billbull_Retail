@@ -116,3 +116,10 @@ export const createDraftFromLpo = async (lpoId) => {
 
 // Alias for PaymentVoucher.jsx
 export const getPostedInvoicesForPayment = getPostedPurchaseInvoices;
+
+// Where each line would be put away under the warehouse's location control. Read-only.
+// payload: { warehouseId, headerBinId, lines: [{ key, productId, itemCode, binId }] }
+export const previewPurchaseInvoiceLocations = async (payload) => {
+  const res = await api.post("/api/purchase-invoices/location-preview", payload);
+  return res.data;
+};

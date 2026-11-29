@@ -73,6 +73,10 @@ public class ZoneService {
     public void deleteZone(Long id) {
         Zone zone = zoneRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Zone not found with id: " + id));
+        if (warehouseRepository.existsByReceivingBin_Locator_Zone_Id(zone.getId())) {
+            throw new IllegalStateException(
+                    "This zone holds a warehouse's system receiving bin and cannot be deleted.");
+        }
         zoneRepository.delete(zone);
     }
 

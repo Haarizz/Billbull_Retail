@@ -110,6 +110,15 @@ public class PurchaseInvoiceController {
                 service.getResponse(service.recordPayment(id, amount, paymentMode, bankAccount, chequeDate).getId()));
     }
 
+    /** Where each line would be put away, for the invoice editor. Read-only. */
+    @PostMapping("/location-preview")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Response> locationPreview(
+            @RequestBody com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Request req) {
+        modulePermissionService.requireCanView("purchases.invoice");
+        return ResponseEntity.ok(service.previewLocations(req));
+    }
+
     @GetMapping
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<PurchaseInvoiceResponse>> list() {

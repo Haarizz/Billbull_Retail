@@ -30,6 +30,11 @@ import com.billbull.backend.inventory.warehouse.BinStockRepository;
 import com.billbull.backend.inventory.warehouse.LocatorRepository;
 import com.billbull.backend.inventory.warehouse.WarehouseRepository;
 import com.billbull.backend.inventory.warehouse.ZoneRepository;
+import com.billbull.backend.inventory.warehouse.Bin;
+import com.billbull.backend.inventory.warehouse.LineLocationSource;
+import com.billbull.backend.inventory.warehouse.LocationControlMode;
+import com.billbull.backend.inventory.warehouse.ReceivingLocationService;
+import com.billbull.backend.inventory.warehouse.ReceivingLocationService.ResolvedLocation;
 import com.billbull.backend.purchase.grn.GrnEntity;
 import com.billbull.backend.purchase.grn.GrnRepository;
 import com.billbull.backend.purchase.lpo.Lpo;
@@ -77,6 +82,7 @@ public class PurchaseInvoiceService {
     private final com.billbull.backend.purchase.settings.PurchaseDocumentNumberingService documentNumberingService;
     private final com.billbull.backend.common.tax.PurchaseTaxResolutionService purchaseTaxResolutionService;
     private final com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService;
+    private final ReceivingLocationService receivingLocationService;
 
     public PurchaseInvoiceService(PurchaseInvoiceRepository repository, GrnRepository grnRepo,
             PostingEngineService postingEngineService, StockMovementService stockService,
@@ -95,7 +101,8 @@ public class PurchaseInvoiceService {
             SerialMasterRepository serialMasterRepository,
             com.billbull.backend.purchase.settings.PurchaseDocumentNumberingService documentNumberingService,
             com.billbull.backend.common.tax.PurchaseTaxResolutionService purchaseTaxResolutionService,
-            com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService) {
+            com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService,
+            ReceivingLocationService receivingLocationService) {
         super();
         this.repository = repository;
         this.grnRepo = grnRepo;
@@ -122,6 +129,7 @@ public class PurchaseInvoiceService {
         this.documentNumberingService = documentNumberingService;
         this.purchaseTaxResolutionService = purchaseTaxResolutionService;
         this.vendorValidationService = vendorValidationService;
+        this.receivingLocationService = receivingLocationService;
     }
 
     /* ================= UOM CONVERSION HELPERS ================= */
@@ -480,14 +488,10 @@ public class PurchaseInvoiceService {
         if (invoice.getWarehouse() == null) {
             throw new IllegalArgumentException("Warehouse is required before submitting invoice for approval");
         }
-        if (invoice.getZone() == null) {
-            throw new IllegalArgumentException("Zone is required before submitting invoice for approval");
-        }
-        if (invoice.getLocator() == null) {
-            throw new IllegalArgumentException("Locator is required before submitting invoice for approval");
-        }
-        if (invoice.getBin() == null) {
-            throw new IllegalArgumentException("Bin is required before submitting invoice for approval");
+        // A header bin is only needed when this invoice posts stock itself (not against a GRN,
+        // which already placed the stock) and the warehouse uses the legacy BIN_DIRECT mode.
+        if (!isAgainstGrn(invoice) && locationMode(invoice) == LocationControlMode.BIN_DIRECT) {
+            assertHeaderBinPresent(invoice, "submitting invoice for approval");
         }
 
         invoice.setStatus(InvoiceStatus.PENDING_APPROVAL);
@@ -540,10 +544,15 @@ public class PurchaseInvoiceService {
         }
 
         if (!isAgainstGrn) {
+            // Decide every line's bin once and store it on the line; stock and batches follow it.
+            resolveLineLocationsForPosting(invoice);
             // Strict batch/expiry validation runs before any batch identity is minted and before
             // a single stock movement is written: after this point the identity is in the ledger.
             validateBatchLotsForPosting(invoice);
             purchaseBatchCreationService.ensureForPurchaseInvoice(invoice);
+            // Batches were minted at save time against the header bin; point them at each
+            // line's final bin so batch selection looks where the stock actually is.
+            purchaseBatchCreationService.relocatePurchaseInvoiceBatches(invoice);
         }
 
         invoice.setStatus(InvoiceStatus.POSTED);
@@ -551,12 +560,14 @@ public class PurchaseInvoiceService {
         invoice.setApprovedAt(LocalDateTime.now());
 
         Long warehouseId = invoice.getWarehouse() != null ? invoice.getWarehouse().getId() : null;
-        Long zoneId = invoice.getZone() != null ? invoice.getZone().getId() : null;
-        Long locatorId = invoice.getLocator() != null ? invoice.getLocator().getId() : null;
-        Long binId = invoice.getBin() != null ? invoice.getBin().getId() : null;
 
         for (int index = 0; index < invoice.getItems().size(); index++) {
             PurchaseInvoiceItem item = invoice.getItems().get(index);
+            // Zone/locator follow the line's own bin (resolved above), never the header.
+            Bin lineBin = item.getBin();
+            Long binId = lineBin != null ? lineBin.getId() : null;
+            Long locatorId = ReceivingLocationService.locatorId(lineBin);
+            Long zoneId = ReceivingLocationService.zoneId(lineBin);
 
             var productOpt = productRepository.findByCodeAndIsActiveTrue(item.getItemCode());
             if (productOpt.isEmpty()) {
@@ -852,15 +863,7 @@ public class PurchaseInvoiceService {
         if (req.getWarehouseId() != null) {
             invoice.setWarehouse(warehouseRepository.findById(req.getWarehouseId()).orElse(null));
         }
-        if (req.getZoneId() != null) {
-            invoice.setZone(zoneRepository.findById(req.getZoneId()).orElse(null));
-        }
-        if (req.getLocatorId() != null) {
-            invoice.setLocator(locatorRepository.findById(req.getLocatorId()).orElse(null));
-        }
-        if (req.getBinId() != null) {
-            invoice.setBin(binRepository.findById(req.getBinId()).orElse(null));
-        }
+        applyHeaderLocation(invoice, req);
         // Also map warehouseName string if available from entity
         if (invoice.getWarehouse() != null) {
             invoice.setWarehouseName(invoice.getWarehouse().getName());
@@ -893,6 +896,137 @@ public class PurchaseInvoiceService {
         invoice.setClearing(req.getClearing());
         invoice.setInsurance(req.getInsurance());
         invoice.setOtherCosts(req.getOtherCosts());
+    }
+
+    /* ================= LINE LOCATIONS ================= */
+
+    private boolean isAgainstGrn(PurchaseInvoice invoice) {
+        return "AGAINST_GRN".equalsIgnoreCase(invoice.getSourceType()) && invoice.getGrnId() != null;
+    }
+
+    private LocationControlMode locationMode(PurchaseInvoice invoice) {
+        return invoice.getWarehouse() != null ? receivingLocationService.effectiveMode(invoice.getWarehouse()) : null;
+    }
+
+    /**
+     * Header location on save. WAREHOUSE_ONLY clears it. Otherwise a header bin must be an active
+     * bin of the invoice's warehouse, and its zone/locator are taken from the bin itself so the
+     * three can never disagree. Without a warehouse the ids are stored as sent (draft in progress).
+     */
+    private void applyHeaderLocation(PurchaseInvoice invoice, PurchaseInvoiceRequest req) {
+        LocationControlMode mode = locationMode(invoice);
+        if (mode == LocationControlMode.WAREHOUSE_ONLY) {
+            invoice.setZone(null);
+            invoice.setLocator(null);
+            invoice.setBin(null);
+            return;
+        }
+        if (req.getBinId() != null && invoice.getWarehouse() != null) {
+            Bin bin = receivingLocationService.requireBinInWarehouse(
+                    req.getBinId(), invoice.getWarehouse(), "Purchase invoice header");
+            invoice.setBin(bin);
+            invoice.setLocator(bin.getLocator());
+            invoice.setZone(bin.getLocator() != null ? bin.getLocator().getZone() : null);
+            return;
+        }
+        invoice.setBin(req.getBinId() != null ? binRepository.findById(req.getBinId()).orElse(null) : null);
+        invoice.setZone(req.getZoneId() != null ? zoneRepository.findById(req.getZoneId()).orElse(null) : null);
+        invoice.setLocator(req.getLocatorId() != null ? locatorRepository.findById(req.getLocatorId()).orElse(null) : null);
+    }
+
+    /** Line bin picked by the user on save, or null (automatic, or not applicable). */
+    private Bin pickedLineBin(PurchaseInvoice invoice, PurchaseInvoiceItemRequest line) {
+        if (line.getBinId() == null || invoice.getWarehouse() == null || isAgainstGrn(invoice)) {
+            // Lines of an invoice against a GRN post no stock: the GRN already placed them.
+            return null;
+        }
+        if (locationMode(invoice) == LocationControlMode.WAREHOUSE_ONLY) {
+            return null;
+        }
+        return receivingLocationService.requireBinInWarehouse(
+                line.getBinId(), invoice.getWarehouse(), "Purchase invoice line " + line.getItemCode());
+    }
+
+    private static boolean isManualPick(PurchaseInvoiceItem item) {
+        if (item.getBin() == null) {
+            return false;
+        }
+        LineLocationSource source = LineLocationSource.parseOrNull(item.getBinSource());
+        return source == null || source == LineLocationSource.MANUAL;
+    }
+
+    /**
+     * Fix each line's bin for posting (direct / against-LPO invoices only) and store it on the
+     * line. Same rules as GRN posting: picked bin → product home bin → header bin → RECEIVING.
+     */
+    private void resolveLineLocationsForPosting(PurchaseInvoice invoice) {
+        LocationControlMode mode = receivingLocationService.effectiveMode(invoice.getWarehouse());
+        if (mode == LocationControlMode.WAREHOUSE_ONLY) {
+            // The mode may have changed after the draft was saved; drop any stale location.
+            invoice.setZone(null);
+            invoice.setLocator(null);
+            invoice.setBin(null);
+        } else if (mode == LocationControlMode.BIN_DIRECT) {
+            assertHeaderBinPresent(invoice, "stock can be posted");
+        }
+        for (PurchaseInvoiceItem item : invoice.getItems()) {
+            Product product = productRepository.findByCodeAndIsActiveTrue(item.getItemCode()).orElse(null);
+            Bin picked = mode != LocationControlMode.WAREHOUSE_ONLY && isManualPick(item) ? item.getBin() : null;
+            if (picked != null && !receivingLocationService.belongsTo(picked, invoice.getWarehouse())) {
+                throw new IllegalStateException("Purchase invoice line " + item.getItemCode() + ": bin "
+                        + picked.getCode() + " is not in warehouse " + invoice.getWarehouse().getName());
+            }
+            int qty = item.getQty() != null ? item.getQty() : 0;
+            int foc = item.getFocQty() != null ? item.getFocQty() : 0;
+            // A line that posts nothing must not create a RECEIVING bin.
+            ResolvedLocation resolved = receivingLocationService.resolve(
+                    mode, invoice.getWarehouse(), picked, product, invoice.getBin(), qty > 0 || foc > 0);
+            item.setBin(resolved.bin());
+            item.setBinSource(resolved.source().name());
+        }
+    }
+
+    private static void assertHeaderBinPresent(PurchaseInvoice invoice, String action) {
+        if (invoice.getZone() == null) {
+            throw new IllegalArgumentException("Zone is required before " + action);
+        }
+        if (invoice.getLocator() == null) {
+            throw new IllegalArgumentException("Locator is required before " + action);
+        }
+        if (invoice.getBin() == null) {
+            throw new IllegalArgumentException("Bin is required before " + action);
+        }
+    }
+
+    /** Posted: where the stock went. Against a GRN: nothing (the GRN placed it). Else: preview. */
+    private ResolvedLocation displayLocation(PurchaseInvoice invoice, PurchaseInvoiceItem item, LocationControlMode mode) {
+        if (invoice.isStockPosted()) {
+            LineLocationSource source = LineLocationSource.parseOrNull(item.getBinSource());
+            if (item.getBin() == null && source == null) {
+                // Posted before line locations were stored: every line went to the header bin.
+                return new ResolvedLocation(invoice.getBin(), invoice.getBin() != null ? LineLocationSource.HEADER : null);
+            }
+            return new ResolvedLocation(item.getBin(), source);
+        }
+        if (mode == null || isAgainstGrn(invoice)) {
+            return new ResolvedLocation(null, null);
+        }
+        Bin picked = mode != LocationControlMode.WAREHOUSE_ONLY && isManualPick(item) ? item.getBin() : null;
+        Product product;
+        try {
+            product = item.getItemCode() != null
+                    ? productRepository.findByCodeAndIsActiveTrue(item.getItemCode()).orElse(null)
+                    : null;
+        } catch (org.springframework.dao.IncorrectResultSizeDataAccessException ex) {
+            product = null;
+        }
+        return receivingLocationService.resolve(mode, invoice.getWarehouse(), picked, product, invoice.getBin(), false);
+    }
+
+    /** Where each line of an unsaved invoice would go. Read-only (ReceivingLocationService.preview is). */
+    public com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Response previewLocations(
+            com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Request req) {
+        return receivingLocationService.preview(req);
     }
 
     private Branch resolveBranchForInvoice(PurchaseInvoice invoice, PurchaseInvoiceRequest req) {
@@ -960,6 +1094,10 @@ public class PurchaseInvoiceService {
             item.setLineTotal(i.getLineTotal());
             item.setWarehouseName(i.getWarehouseName());
             item.setRemarks(i.getRemarks());
+            // Only an explicit pick is stored before approval; automatic lines are resolved then.
+            Bin pickedBin = pickedLineBin(invoice, i);
+            item.setBin(pickedBin);
+            item.setBinSource(pickedBin != null ? LineLocationSource.MANUAL.name() : null);
             item.setInvoice(invoice);
             syncItemSerials(item, i.getSerials(), documentSerials, invoice.getInvoiceNumber());
             syncItemBatchLots(item, i.getBatchLots(), invoice.getInvoiceNumber());
@@ -1016,6 +1154,8 @@ public class PurchaseInvoiceService {
             dto.setLocatorId(invoice.getLocator().getId());
         if (invoice.getBin() != null)
             dto.setBinId(invoice.getBin().getId());
+        LocationControlMode locationMode = locationMode(invoice);
+        dto.setLocationControl(locationMode != null ? locationMode.name() : null);
 
         dto.setFreight(invoice.getFreight());
         dto.setCustomsDuty(invoice.getCustomsDuty());
@@ -1106,6 +1246,13 @@ public class PurchaseInvoiceService {
                 d.setBatchEnabled(!batches.isEmpty()
                         || !d.getBatchLots().isEmpty()
                         || Boolean.TRUE.equals(d.getExpiryEnabled()));
+                ResolvedLocation location = displayLocation(invoice, i, locationMode);
+                d.setBinId(location.binId());
+                d.setBinCode(ReceivingLocationService.binCode(location.bin()));
+                d.setBinName(ReceivingLocationService.binName(location.bin()));
+                d.setZoneName(ReceivingLocationService.zoneName(location.bin()));
+                d.setLocatorName(ReceivingLocationService.locatorName(location.bin()));
+                d.setBinSource(location.source() != null ? location.source().name() : null);
                 return d;
             }).toList());
         }

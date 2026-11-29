@@ -11,10 +11,13 @@ public class LocatorService {
 
     private final LocatorRepository locatorRepository;
     private final ZoneRepository zoneRepository;
+    private final ReceivingLocationService receivingLocationService;
 
-    public LocatorService(LocatorRepository locatorRepository, ZoneRepository zoneRepository) {
+    public LocatorService(LocatorRepository locatorRepository, ZoneRepository zoneRepository,
+            ReceivingLocationService receivingLocationService) {
         this.locatorRepository = locatorRepository;
         this.zoneRepository = zoneRepository;
+        this.receivingLocationService = receivingLocationService;
     }
 
     @Transactional(readOnly = true)
@@ -73,6 +76,7 @@ public class LocatorService {
     public void deleteLocator(Long id) {
         Locator locator = locatorRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Locator not found with id: " + id));
+        receivingLocationService.assertLocatorDeletable(locator.getId());
         locatorRepository.delete(locator);
     }
 

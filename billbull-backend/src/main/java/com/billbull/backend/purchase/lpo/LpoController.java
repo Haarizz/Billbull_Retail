@@ -38,6 +38,15 @@ public class LpoController {
         return ResponseEntity.ok(service.create(request));
     }
 
+    /** Location control of the delivery warehouse and where each line would be put away. Read-only. */
+    @PostMapping("/location-preview")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Response> locationPreview(
+            @RequestBody com.billbull.backend.inventory.warehouse.ReceivingLocationPreview.Request req) {
+        modulePermissionService.requireCanView(MODULE);
+        return ResponseEntity.ok(service.previewLocations(req));
+    }
+
     /* READ LIST */
     @GetMapping
     @PreAuthorize("isAuthenticated()")

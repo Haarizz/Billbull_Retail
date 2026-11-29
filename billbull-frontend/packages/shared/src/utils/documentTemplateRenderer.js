@@ -546,11 +546,21 @@ const buildPartyVisibility = (settings = {}) => ({
     taxId: visibleWhen(settings, ['showCustomerTRN', 'showVendorTRN'], true)
 });
 
-const applyDesignerColumnVisibility = (columns = {}, settings = {}) => ({
+const applyDesignerColumnVisibility = (columns = {}, settings = {}) => {
+    // Item Name and Item Code are separate toggles. Templates saved before the
+    // split only have colItemCode, which used to drive both, so the name falls
+    // back to it.
+    const showItemCode = visibleWhen(settings, ['colItemCode', 'showItemCode'], Boolean(columns.productId));
+    const showItemName = visibleWhen(settings, ['colItemName'], visibleWhen(settings, ['colItemCode', 'showItemCode'], true));
+    return {
     ...columns,
     showIndex: visibleWhen(settings, ['colNo', 'showLineNumber'], true),
     image: visibleWhen(settings, ['colProductImage', 'showItemImage'], Boolean(columns.image)),
-    showItemIdentity: visibleWhen(settings, ['colItemCode', 'showItemCode'], true),
+    showItemIdentity: showItemName || showItemCode,
+    showItemName,
+    // 'below' stacks the short/detailed description under the product name
+    // instead of giving it its own column.
+    descriptionBelowName: settings.descriptionPlacement === 'below',
     uom: visibleWhen(settings, ['colUOM', 'showUOM'], Boolean(columns.uom)),
     description: visibleWhen(settings, ['colDescription', 'showItemDescription'], columns.description !== false),
     shortDesc: visibleWhen(settings, ['showShortDescription', 'colShortDescription'], columns.shortDesc !== false),
@@ -566,7 +576,7 @@ const applyDesignerColumnVisibility = (columns = {}, settings = {}) => ({
     taxPercent: visibleWhen(settings, ['colVAT', 'showVATPercent'], Boolean(columns.taxPercent)),
     tax: visibleWhen(settings, ['colVATAmount', 'showVATAmount'], columns.tax !== false),
     total: visibleWhen(settings, ['colLineTotal', 'showLineTotal'], columns.total !== false),
-    productId: visibleWhen(settings, ['colItemCode', 'showItemCode'], Boolean(columns.productId)),
+    productId: showItemCode,
     sku: visibleWhen(settings, ['colSKU', 'showSKU'], Boolean(columns.sku)),
     barcode: visibleWhen(settings, ['colBarcode', 'showBarcode'], Boolean(columns.barcode)),
     brand: visibleWhen(settings, ['colBrand', 'showBrand'], Boolean(columns.brand)),
@@ -576,7 +586,8 @@ const applyDesignerColumnVisibility = (columns = {}, settings = {}) => ({
     received: visibleWhen(settings, ['showReceivedQty', 'colReceivedQty'], Boolean(columns.received)),
     accepted: visibleWhen(settings, ['showAcceptedQty', 'colAcceptedQty'], Boolean(columns.accepted)),
     expiry: visibleWhen(settings, ['showExpiry', 'colExpiry'], Boolean(columns.expiry))
-});
+    };
+};
 
 const shouldShowPurchaseMetaRow = (row, settings = {}) => {
     const label = asText(row?.label).trim().toLowerCase();
@@ -785,6 +796,9 @@ const getColumnDefaults = (category, isPurchaseDocument) => {
 
 const createColumnModel = (rawColumns = {}) => {
     const c = rawColumns;
+    // Description stacked under the product name needs the product column;
+    // without it the description keeps its own column.
+    const descBelow = Boolean(c.descriptionBelowName) && c.showItemIdentity !== false;
     // QA-029: Product/Services cell stacks Item Code / SKU / Barcode / Brand /
     // Batch # / Arabic Name based on the ITEM IDENTITY checkboxes (no separate
     // columns for those). Discount % / Tax % render as standalone columns
@@ -795,7 +809,7 @@ const createColumnModel = (rawColumns = {}) => {
         { key: 'index', label: '#', compactLabel: '#', align: 'center', weight: 0.45, enabled: c.showIndex !== false },
         { key: 'image', label: 'Image', compactLabel: 'Image', align: 'center', weight: 0.78, enabled: Boolean(c.image) },
         { key: 'description', label: 'Product / Services', compactLabel: 'Product / Services', align: 'left', weight: c.batchBarcode ? 1.95 : 2.45, enabled: c.showItemIdentity !== false },
-        { key: 'details', label: 'Description of Product / Services', compactLabel: 'Description of Product / Services', align: 'left', weight: c.batchBarcode ? 2.35 : 3.15, enabled: c.description !== false },
+        { key: 'details', label: 'Description of Product / Services', compactLabel: 'Description of Product / Services', align: 'left', weight: c.batchBarcode ? 2.35 : 3.15, enabled: c.description !== false && !descBelow },
         { key: 'uom', label: 'UOM', compactLabel: 'UOM', align: 'center', weight: 0.52, enabled: Boolean(c.uom) },
         { key: 'batchBarcode', label: 'Batch Barcode', compactLabel: 'Batch Barcode', align: 'center', weight: 2.15, enabled: Boolean(c.batchBarcode) },
         { key: 'expiry', label: 'Expiry', compactLabel: 'Expiry', align: 'center', weight: 0.82, enabled: Boolean(c.expiry) },
@@ -873,6 +887,7 @@ const buildDescriptionCell = (item, displayOptions = {}, columnOptions = {}) => 
         }
     }
 
+    const showName = columnOptions.showItemName !== false;
     const metaLines = [];
     if (columnOptions.productId && code) metaLines.push(code);
     if (columnOptions.sku && sku && sku.toLowerCase() !== code.toLowerCase()) metaLines.push(`SKU: ${sku}`);
@@ -883,12 +898,18 @@ const buildDescriptionCell = (item, displayOptions = {}, columnOptions = {}) => 
     const itemLocation = asText(item.location).trim();
     if (columnOptions.location && itemLocation) metaLines.push(`Bin: ${itemLocation}`);
 
+    const voidBadge = item.voided ? '<span class="void-badge">VOID</span>' : '';
+    const descriptionBelow = columnOptions.descriptionBelowName && columnOptions.description !== false
+        ? buildDetailsCell(item, columnOptions)
+        : '';
+
     return `
         <div class="description-wrap">
             ${showImage ? `<img src="${escapeHtml(item.image)}" class="item-thumb" alt="" />` : ''}
             <div class="description-copy">
-                <div class="description-title">${escapeHtml(productName)}${item.voided ? '<span class="void-badge">VOID</span>' : ''}</div>
+                ${showName ? `<div class="description-title">${escapeHtml(productName)}${voidBadge}</div>` : (voidBadge ? `<div>${voidBadge}</div>` : '')}
                 ${metaLines.map((line) => `<div class="description-meta">${escapeHtml(line)}</div>`).join('')}
+                ${descriptionBelow ? `<div class="description-below">${descriptionBelow}</div>` : ''}
             </div>
         </div>
     `;
@@ -947,7 +968,7 @@ const renderTableCell = (column, item, index, displayOptions = {}, columnOptions
                 <td class="table-cell cell-center">
                     ${item.image
                     ? `<img src="${escapeHtml(item.image)}" class="item-thumb item-thumb-small" alt="" />`
-                    : `<div class="item-thumb item-thumb-small item-thumb-placeholder"></div>`}
+                    : ''}
                 </td>
             `;
         case 'description':
@@ -2382,6 +2403,10 @@ const buildCoreStyles = () => `
         color: #6b7280;
         font-size: 0.9em;
         margin-top: 1px;
+    }
+    .description-below {
+        margin-top: 4px;
+        font-weight: 400;
     }
     .desc-bullets {
         margin: 0;

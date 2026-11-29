@@ -121,6 +121,48 @@ public class PurchaseBatchCreationService {
         replaceForPurchaseInvoice(invoice);
     }
 
+    /**
+     * Point every batch of a direct purchase invoice at its line's final bin (set by
+     * PurchaseInvoiceService before posting). Batches are minted at save time against the header
+     * bin, and may already be printed; only their location changes here, never their identity.
+     * A line without a bin (WAREHOUSE_ONLY) leaves its batches unlocated.
+     */
+    @Transactional
+    public void relocatePurchaseInvoiceBatches(PurchaseInvoice invoice) {
+        if (invoice == null || invoice.getId() == null || isAgainstGrn(invoice) || invoice.getItems() == null) {
+            return;
+        }
+        Long warehouseId = invoice.getWarehouse() != null ? invoice.getWarehouse().getId() : null;
+        List<BatchMaster> changed = new ArrayList<>();
+        for (PurchaseInvoiceItem item : invoice.getItems()) {
+            if (item.getId() == null) {
+                continue;
+            }
+            com.billbull.backend.inventory.warehouse.Bin bin = item.getBin();
+            Long binId = bin != null ? bin.getId() : null;
+            Long locatorId = com.billbull.backend.inventory.warehouse.ReceivingLocationService.locatorId(bin);
+            Long zoneId = com.billbull.backend.inventory.warehouse.ReceivingLocationService.zoneId(bin);
+            for (BatchMaster batch : batchRepository
+                    .findBySourceDocumentTypeAndSourceDocumentIdAndSourceLineIdOrderByUnitIndexAsc(
+                            DOC_TYPE_PURCHASE_INVOICE, invoice.getId(), item.getId())) {
+                if (java.util.Objects.equals(batch.getBinId(), binId)
+                        && java.util.Objects.equals(batch.getLocatorId(), locatorId)
+                        && java.util.Objects.equals(batch.getZoneId(), zoneId)
+                        && java.util.Objects.equals(batch.getWarehouseId(), warehouseId)) {
+                    continue;
+                }
+                batch.setWarehouseId(warehouseId);
+                batch.setZoneId(zoneId);
+                batch.setLocatorId(locatorId);
+                batch.setBinId(binId);
+                changed.add(batch);
+            }
+        }
+        if (!changed.isEmpty()) {
+            batchRepository.saveAll(changed);
+        }
+    }
+
     @Transactional
     public void deleteUnprintedPurchaseInvoiceBatches(Long invoiceId) {
         if (invoiceId != null) {
@@ -182,6 +224,13 @@ public class PurchaseBatchCreationService {
                 continue;
             }
 
+            // A line with its own bin keeps that bin's zone/locator; otherwise the header's.
+            com.billbull.backend.inventory.warehouse.Bin lineBin = item.getBin();
+            Long lineBinId = lineBin != null ? lineBin.getId() : binId;
+            Long lineZoneId = lineBin != null
+                    ? com.billbull.backend.inventory.warehouse.ReceivingLocationService.zoneId(lineBin) : zoneId;
+            Long lineLocatorId = lineBin != null
+                    ? com.billbull.backend.inventory.warehouse.ReceivingLocationService.locatorId(lineBin) : locatorId;
             BigDecimal unitCost = resolveBaseUnitCost(product.getId(), item.getUom(), item.getUnitCost());
             String context = "purchase invoice " + invoice.getInvoiceNumber() + " line " + item.getItemCode();
             List<LotPlan> plans = resolvePlans(product, invoiceLotDrafts(item), baseQty, context);
@@ -202,9 +251,9 @@ public class PurchaseBatchCreationService {
                             invoice.getId(),
                             item.getId(),
                             warehouseId,
-                            zoneId,
-                            locatorId,
-                            binId,
+                            lineZoneId,
+                            lineLocatorId,
+                            lineBinId,
                             lotIndex,
                             unitIndex,
                             generatedDate,
@@ -247,7 +296,20 @@ public class PurchaseBatchCreationService {
                 continue;
             }
 
-            Long effectiveBinId = productBinMap.getOrDefault(product.getId(), headerBinId);
+            // A line with its own bin (GrnService resolves one per line before posting) keeps that
+            // bin's zone/locator; otherwise fall back to the explicit map, then the header.
+            com.billbull.backend.inventory.warehouse.Bin lineBin = item.getBin();
+            Long effectiveBinId = lineBin != null
+                    ? lineBin.getId()
+                    : productBinMap.getOrDefault(product.getId(), headerBinId);
+            Long lineZoneId = zoneId;
+            Long lineLocatorId = locatorId;
+            if (lineBin != null) {
+                lineLocatorId = lineBin.getLocator() != null ? lineBin.getLocator().getId() : null;
+                lineZoneId = lineBin.getLocator() != null && lineBin.getLocator().getZone() != null
+                        ? lineBin.getLocator().getZone().getId()
+                        : null;
+            }
             BigDecimal unitCost = resolveBaseUnitCost(
                     product.getId(),
                     item.getUom(),
@@ -268,8 +330,8 @@ public class PurchaseBatchCreationService {
                             grn.getId(),
                             item.getId(),
                             warehouseId,
-                            zoneId,
-                            locatorId,
+                            lineZoneId,
+                            lineLocatorId,
                             effectiveBinId,
                             lotIndex,
                             unitIndex,

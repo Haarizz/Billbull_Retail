@@ -42,6 +42,7 @@ public class WarehouseService {
     // Branch-Level Inventory Phase 5: decides whether the branch-user warehouse list should also
     // include global (null-branch) warehouses. Dormant while inventory.branch-scope.enabled=false.
     private final com.billbull.backend.inventory.scope.InventoryBranchScopeResolver branchScopeResolver;
+    private final com.billbull.backend.inventory.settings.InventorySettingsService inventorySettingsService;
 
     public WarehouseService(
             WarehouseRepository repository,
@@ -50,7 +51,8 @@ public class WarehouseService {
             BinRepository binRepository,
             BranchRepository branchRepository,
             BranchAccessService branchAccessService,
-            com.billbull.backend.inventory.scope.InventoryBranchScopeResolver branchScopeResolver) {
+            com.billbull.backend.inventory.scope.InventoryBranchScopeResolver branchScopeResolver,
+            com.billbull.backend.inventory.settings.InventorySettingsService inventorySettingsService) {
         this.repository = repository;
         this.zoneRepository = zoneRepository;
         this.locatorRepository = locatorRepository;
@@ -58,6 +60,7 @@ public class WarehouseService {
         this.branchRepository = branchRepository;
         this.branchAccessService = branchAccessService;
         this.branchScopeResolver = branchScopeResolver;
+        this.inventorySettingsService = inventorySettingsService;
     }
 
     @Transactional(readOnly = true)
@@ -171,6 +174,14 @@ public class WarehouseService {
             res.setBranchCode(w.getBranch().getCode());
         }
 
+        LocationControlMode own = w.getLocationControl();
+        LocationControlMode tenantDefault = inventorySettingsService.getDefaultLocationControl();
+        LocationControlMode effective = own != null ? own
+                : tenantDefault != null ? tenantDefault : LocationControlMode.SYSTEM_DEFAULT;
+        res.setLocationControl(own != null ? own.name() : null);
+        res.setEffectiveLocationControl(effective.name());
+        res.setReceivingBinId(w.getReceivingBin() != null ? w.getReceivingBin().getId() : null);
+
         return res;
     }
 
@@ -182,6 +193,10 @@ public class WarehouseService {
         warehouse.setCapacity(req.getCapacity() != null ? req.getCapacity() : 0);
         warehouse.setUtilization(req.getUtilization() != null ? req.getUtilization() : 0);
         warehouse.setBranch(branch);
+        // Absent = unchanged, so older clients that do not know the field cannot wipe it.
+        if (req.getLocationControl() != null) {
+            warehouse.setLocationControl(LocationControlMode.parseOrNull(req.getLocationControl()));
+        }
     }
 
     private Branch resolveBranchForWrite(Long requestedBranchId, Branch existingBranch) {

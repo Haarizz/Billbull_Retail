@@ -273,6 +273,15 @@ public interface StockMovementRepository
                         """)
         List<Object[]> findStockIdentitiesByBin(@Param("binId") Long binId);
 
+        /** Earliest inbound date per stock identity in a bin: [productId, batch, serial, expiry, minDate]. */
+        @Query("""
+                            SELECT sm.productId, sm.batchNumber, sm.serialNumber, sm.expiryDate, MIN(sm.movementDate)
+                            FROM StockMovement sm
+                            WHERE sm.binId = :binId AND sm.quantity > 0
+                            GROUP BY sm.productId, sm.batchNumber, sm.serialNumber, sm.expiryDate
+                        """)
+        List<Object[]> findFirstInboundDatesByBin(@Param("binId") Long binId);
+
         // ✅ Find bins that currently hold stock for a specific product in a warehouse
         // Used by stock-take approval to auto-resolve bin when item has no explicit bin assignment
         @Query("""

@@ -35,7 +35,38 @@ public class Warehouse extends BaseEntity {
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Branch branch;
 
+    /** Null = inherit Inventory Settings' default. See {@link LocationControlMode}. Flyway V157. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "location_control", length = 30)
+    private LocationControlMode locationControl;
+
+    /**
+     * System bin that BIN_MANAGED receipts fall back to. Created on first need by
+     * {@link ReceivingLocationService}; it cannot be deleted while it is this warehouse's
+     * receiving bin.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "receiving_bin_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Bin receivingBin;
+
     // ===== Getters & Setters =====
+
+    public LocationControlMode getLocationControl() {
+        return locationControl;
+    }
+
+    public void setLocationControl(LocationControlMode locationControl) {
+        this.locationControl = locationControl;
+    }
+
+    public Bin getReceivingBin() {
+        return receivingBin;
+    }
+
+    public void setReceivingBin(Bin receivingBin) {
+        this.receivingBin = receivingBin;
+    }
 
     public Long getId() {
         return id;

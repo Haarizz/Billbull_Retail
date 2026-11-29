@@ -7,6 +7,7 @@ import {
   CardContent,
 } from "@billbull/shared/components/ui/card";
 import { Button } from "@billbull/shared/components/ui/button";
+import ReceivingBacklogCard from "../../components/inventory/ReceivingBacklogCard";
 import { Badge } from "@billbull/shared/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@billbull/shared/components/ui/table";
 import {
@@ -428,6 +429,9 @@ export function InventoryRegistriesDashboard({ onNavigate }: InventoryRegistries
           Add GRN
         </Button>
       </div>
+
+      {/* RECEIVING BACKLOG (live: /api/bin-moves/receiving-summary) */}
+      <ReceivingBacklogCard />
 
       {/* KPI SUMMARY STRIP */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
