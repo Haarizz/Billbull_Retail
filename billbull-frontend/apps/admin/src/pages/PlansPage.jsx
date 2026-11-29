@@ -38,7 +38,7 @@ export default function PlansPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader icon={Layers} title="Plans" subtitle="What each subscription includes. Editing a plan re-pushes every client on it."
+      <PageHeader icon={Layers} title="Plans" subtitle="What each subscription includes. Click a plan to edit it; the change is sent to every client on it."
         actions={owner && <Button variant="accent" onClick={() => { setFormError(''); setEditing({ ...blank }); }}>New plan</Button>} />
       <Alert>{error}</Alert>
       <Card>

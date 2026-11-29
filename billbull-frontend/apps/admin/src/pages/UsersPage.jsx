@@ -33,7 +33,7 @@ export default function UsersPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader icon={Users} title="Platform users" subtitle="BillBull staff who can sign in here. Every one must use two-step sign-in."
+      <PageHeader icon={Users} title="Team" subtitle="BillBull staff who can sign in here. Everyone must use two-step sign-in."
         actions={<Button variant="accent" onClick={() => setCreating({ email: '', fullName: '', role: 'VIEWER' })}>Add user</Button>} />
       <Alert>{error || notice}</Alert>
       <Card>

@@ -301,8 +301,8 @@ export default function LiveClientsPage() {
     <div className="space-y-6">
       <PageHeader
         icon={Activity}
-        title="Live clients"
-        subtitle="Which clients have someone signed in right now, and on which devices. A device is online when it was active in the last 3 minutes."
+        title="Who's online"
+        subtitle="Which clients are using BillBull right now. Click a client to see its people and tills. Online means active in the last 3 minutes."
         actions={(
           <>
             <span className="text-xs text-slate-500" title={data?.generatedAt}>{data ? `Updated ${clockTime(data.generatedAt)}` : ''}</span>

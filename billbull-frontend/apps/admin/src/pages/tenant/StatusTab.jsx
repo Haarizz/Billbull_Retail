@@ -2,15 +2,15 @@ import { useState } from 'react';
 import { errorMessage, platformApi } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { hasRole } from '../../auth/roles';
-import { Alert, Badge, Button, Card, Field, Input, Modal, Select, Textarea } from '../../ui/kit';
+import { Alert, Badge, Button, Card, Field, Input, Modal, Textarea } from '../../ui/kit';
 import { fmtDate } from '../../ui/format';
 
 const STATUSES = [
-  ['ONBOARDING', 'Onboarding — being set up; the client works normally.'],
-  ['ACTIVE', 'Active — live.'],
-  ['READ_ONLY', 'Read-only — users can sign in, view and export, but not change anything.'],
-  ['SUSPENDED', 'Suspended — nobody can sign in. Data is kept.'],
-  ['ARCHIVED', 'Archived — offboarded; enforced as suspended (OWNER only).'],
+  ['ONBOARDING', 'Onboarding', 'Being set up. The client works normally.'],
+  ['ACTIVE', 'Active', 'Live and working.'],
+  ['READ_ONLY', 'Read-only', 'Users can sign in, view and export, but not change anything.'],
+  ['SUSPENDED', 'Suspended', 'Nobody can sign in. Data is kept.'],
+  ['ARCHIVED', 'Archived', 'Left BillBull. Blocked like suspended (owner only).'],
 ];
 
 export const needsReason = (status) => ['READ_ONLY', 'SUSPENDED', 'ARCHIVED'].includes(status);
@@ -54,11 +54,18 @@ export default function StatusTab({ tenant, onChange, onError }) {
       {canEdit && (
         <Card title="Change status">
           <div className="space-y-4">
-            <Field label="New status">
-              <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-                {STATUSES.map(([s, label]) => <option key={s} value={s}>{label}</option>)}
-              </Select>
-            </Field>
+            <fieldset className="space-y-2">
+              <legend className="mb-1.5 text-sm font-medium text-slate-700">New status</legend>
+              {STATUSES.map(([s, label, help]) => (
+                <label key={s} className={`flex cursor-pointer gap-3 rounded-lg border px-3 py-2 ${status === s ? 'border-amber-400 bg-amber-50/60' : 'border-slate-200 hover:bg-slate-50'}`}>
+                  <input type="radio" name="status" className="mt-1 accent-amber-500" value={s} checked={status === s} onChange={() => setStatus(s)} />
+                  <span className="text-sm">
+                    <span className="font-medium text-slate-900">{label}{s === tenant.status ? ' (current)' : ''}</span>
+                    <span className="block text-xs text-slate-500">{help}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
             <Field label="Internal reason" hint={restrictive ? 'Required (10+ characters). Goes in the audit log; the client never sees it.' : 'Optional.'}>
               <Textarea value={reason} onChange={(e) => setReason(e.target.value)} />
             </Field>

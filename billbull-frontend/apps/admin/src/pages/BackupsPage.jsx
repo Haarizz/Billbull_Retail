@@ -10,7 +10,7 @@ export default function BackupsPage() {
   return (
     <div className="space-y-4">
       <PageHeader icon={HardDrive} title="Backups"
-        subtitle={`Reported by each server's backup script. A database backup older than ${data?.staleAfterHours ?? 26} hours is flagged.`}
+        subtitle={`Is every client backed up? A client is flagged when its last good backup is older than ${data?.staleAfterHours ?? 26} hours.`}
         actions={<Button variant="secondary" onClick={reload}>Refresh</Button>} />
       <Alert>{error}</Alert>
       {loading && !data ? <Spinner /> : (

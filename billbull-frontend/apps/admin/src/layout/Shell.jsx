@@ -59,7 +59,7 @@ function SideNav({ collapsed, attention, onNavigate }) {
                 to={n.to}
                 end={n.end}
                 onClick={onNavigate}
-                title={collapsed ? n.label : undefined}
+                title={collapsed ? `${n.label}: ${n.hint}` : n.hint}
                 className={({ isActive }) => cx(
                   'group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors',
                   collapsed && 'justify-center px-0',

@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { Link, NavLink, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import {
-  Activity, ChevronLeft, Database, ExternalLink, HardDrive, HeartPulse, KeyRound, Layers, LayoutGrid, LifeBuoy,
-  Bug, RefreshCw, ScrollText, Server, ToggleRight, UploadCloud,
+  Activity, Check, ChevronLeft, ExternalLink, HeartPulse, Layers, LayoutGrid, LifeBuoy, RefreshCw, Server,
+  UploadCloud, Wrench,
 } from 'lucide-react';
 import { errorMessage, platformApi } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { hasRole } from '../auth/roles';
 import { Alert, Avatar, Badge, Button, Spinner, cx } from '../ui/kit';
 import { fmtDate, timeAgo } from '../ui/format';
+import { setupSteps } from '../ui/plain';
 import { useLoad } from '../ui/useLoad';
 import OverviewTab from './tenant/OverviewTab';
 import EntitlementsTab from './tenant/EntitlementsTab';
@@ -21,18 +22,42 @@ import TenantAuditTab from './tenant/TenantAuditTab';
 import TenantBackupsTab from './tenant/TenantBackupsTab';
 import DatabaseTab from './tenant/database/DatabaseTab';
 
-const TABS = [
-  ['overview', 'Overview', LayoutGrid],
-  ['plan', 'Plan & modules', Layers],
-  ['status', 'Status', ToggleRight],
-  ['health', 'Health', HeartPulse],
-  ['errors', 'Errors', Bug],
-  ['support', 'Support access', LifeBuoy],
-  ['backups', 'Backups', HardDrive],
-  ['database', 'Database', Database],
-  ['provisioning', 'Provisioning', KeyRound],
-  ['audit', 'Audit', ScrollText],
+/** Five sections; one with several pages shows them as a second row. URLs are one level, as before. */
+export const SECTIONS = [
+  { label: 'Overview', icon: LayoutGrid, pages: [['overview', 'Overview']] },
+  { label: 'Plan & status', icon: Layers, pages: [['plan', 'Plan & modules'], ['status', 'Status']] },
+  { label: 'Monitoring', icon: HeartPulse, pages: [['health', 'Health'], ['errors', 'Errors'], ['backups', 'Backups']] },
+  { label: 'Support', icon: LifeBuoy, pages: [['support', 'Support access']] },
+  { label: 'Advanced', icon: Wrench, pages: [['provisioning', 'Server setup'], ['database', 'Database'], ['audit', 'History']] },
 ];
+
+/** The "finish setting up" list for a client that isn't fully on board yet. */
+function SetupChecklist({ tenant }) {
+  const { data } = useLoad(() => platformApi.backups().catch(() => null), [tenant.id]);
+  if (!data) return null;
+  const steps = setupSteps(tenant, (data.tenants || []).find((b) => b.tenantId === tenant.id));
+  if (steps.length === 0) return null;
+  return (
+    <section className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
+      <h2 className="text-sm font-semibold text-slate-900">Finish setting up this client <span className="font-normal text-slate-500">· {steps.filter((s) => s.done).length} of {steps.length} done</span></h2>
+      <ol className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        {steps.map((s, i) => (
+          <li key={s.key}>
+            <Link to={`/tenants/${tenant.id}/${s.to}`} className="flex h-full gap-2.5 rounded-xl border border-slate-200 bg-white p-3 transition hover:border-amber-400">
+              <span className={cx('flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold', s.done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-600')}>
+                {s.done ? <Check className="h-3.5 w-3.5" aria-label="Done" /> : i + 1}
+              </span>
+              <span className="min-w-0">
+                <span className={cx('block text-sm font-medium', s.done ? 'text-slate-500' : 'text-slate-900')}>{s.label}{s.optional && !s.done ? ' (optional)' : ''}</span>
+                {!s.done && <span className="mt-0.5 block text-xs text-slate-500">{s.help}</span>}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
 
 function Fact({ icon: Icon, label, children }) {
   return (
@@ -49,6 +74,7 @@ export default function TenantDetailPage() {
   const { data: tenant, loading, error, reload, setData } = useLoad(() => platformApi.tenant(id), [id]);
   const [notice, setNotice] = useState({ kind: '', text: '' });
   const [busy, setBusy] = useState('');
+  const { pathname } = useLocation();
 
   const act = async (label, fn) => {
     setBusy(label);
@@ -68,6 +94,8 @@ export default function TenantDetailPage() {
   if (loading && !tenant) return <Spinner />;
   if (!tenant) return <Alert>{error || 'Client not found'}</Alert>;
   const operator = hasRole(user, 'OPERATOR');
+  const page = pathname.split('/')[3] || 'overview';
+  const section = SECTIONS.find((s) => s.pages.some(([path]) => path === page)) || SECTIONS[0];
 
   /** Child tabs report what happened through this; a returned tenant replaces the page's copy. */
   const onChange = (updated, text) => {
@@ -104,8 +132,8 @@ export default function TenantDetailPage() {
               <Button variant="secondary" icon={Activity} disabled={!!busy} onClick={() => act('Health check', () => platformApi.checkHealth(id))}>
                 {busy === 'Health check' ? 'Checking…' : 'Check health'}
               </Button>
-              <Button variant="secondary" icon={UploadCloud} disabled={!!busy} onClick={() => act('Sync', () => platformApi.syncTenant(id))}>
-                {busy === 'Sync' ? 'Pushing…' : 'Push state now'}
+              <Button variant="secondary" icon={UploadCloud} title="Sends this client's plan, status and limits to its server" disabled={!!busy} onClick={() => act('Sync', () => platformApi.syncTenant(id))}>
+                {busy === 'Sync' ? 'Sending…' : 'Send settings now'}
               </Button>
             </div>
           )}
@@ -113,32 +141,48 @@ export default function TenantDetailPage() {
         <div className="grid grid-cols-2 gap-2 px-5 pb-4 md:grid-cols-4">
           <Fact icon={Layers} label="Plan">{tenant.planName || '—'}</Fact>
           <Fact icon={HeartPulse} label="Last health check"><span title={fmtDate(tenant.healthAt)}>{timeAgo(tenant.healthAt)}</span></Fact>
-          <Fact icon={RefreshCw} label="Platform state">
+          <Fact icon={RefreshCw} label="Settings on their server">
             <span className={tenant.syncPending ? (tenant.lastSyncError ? 'text-red-600' : 'text-amber-700') : 'text-emerald-700'}>
-              {tenant.syncPending ? (tenant.lastSyncError ? 'Sync failed' : 'Sync pending') : 'In sync'}
+              {tenant.syncPending ? (tenant.lastSyncError ? 'Delivery failed' : 'Waiting to send') : 'Up to date'}
             </span>
           </Fact>
           <Fact icon={Server} label="Server">{tenant.serverLabel || '—'}</Fact>
         </div>
-        <nav className="flex gap-1 overflow-x-auto border-t border-slate-100 px-3">
-          {TABS.map(([path, label, Icon]) => (
-            <NavLink
-              key={path}
-              to={`/tenants/${id}/${path}`}
-              className={({ isActive }) => cx(
-                'relative inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-3 text-sm transition-colors',
-                isActive ? 'font-medium text-slate-900 after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[#F5C742]' : 'text-slate-500 hover:text-slate-800',
+        <nav className="flex gap-1 overflow-x-auto border-t border-slate-100 px-3" aria-label="Client sections">
+          {SECTIONS.map((s) => (
+            <Link
+              key={s.label}
+              to={`/tenants/${id}/${s.pages[0][0]}`}
+              aria-current={s === section ? 'page' : undefined}
+              className={cx(
+                'relative inline-flex items-center gap-1.5 whitespace-nowrap px-4 py-3 text-sm transition-colors',
+                s === section ? 'font-medium text-slate-900 after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[#F5C742]' : 'text-slate-500 hover:text-slate-800',
               )}
             >
-              <Icon className="h-4 w-4" aria-hidden="true" />
-              {label}
-            </NavLink>
+              <s.icon className="h-4 w-4" aria-hidden="true" />
+              {s.label}
+            </Link>
           ))}
         </nav>
       </section>
 
+      {section.pages.length > 1 && (
+        <nav className="flex flex-wrap gap-1" aria-label={section.label}>
+          {section.pages.map(([path, label]) => (
+            <NavLink
+              key={path}
+              to={`/tenants/${id}/${path}`}
+              className={({ isActive }) => cx('rounded-full px-3.5 py-1.5 text-sm', isActive ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50')}
+            >
+              {label}
+            </NavLink>
+          ))}
+        </nav>
+      )}
+
       <Alert kind={notice.kind || 'info'}>{notice.text}</Alert>
-      {tenant.lastSyncError && tenant.syncPending && <Alert kind="warn">Last sync failed: {tenant.lastSyncError}</Alert>}
+      {tenant.lastSyncError && tenant.syncPending && <Alert kind="warn">Settings could not be sent to this client&apos;s server: {tenant.lastSyncError}</Alert>}
+      {page === 'overview' && <SetupChecklist tenant={tenant} />}
 
       <Routes>
         <Route index element={<Navigate to="overview" replace />} />

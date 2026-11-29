@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Field, Input, Select, Textarea } from '../ui/kit';
+import { Button, Field, Input, Select, Textarea, cx } from '../ui/kit';
 import { parseHosts } from '../ui/format';
 
 export const emptyTenant = {
@@ -35,6 +35,7 @@ export const formToBody = (f) => ({
 
 export default function TenantForm({ initial, plans, creating, busy, onSubmit, onCancel }) {
   const [f, setF] = useState(initial || emptyTenant);
+  const [advanced, setAdvanced] = useState(false);
   const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }));
 
   const onCode = (e) => {
@@ -59,25 +60,17 @@ export default function TenantForm({ initial, plans, creating, busy, onSubmit, o
       }}
     >
       <div className="grid gap-4 md:grid-cols-2">
-        <Field label="Code" hint="Lowercase letters, digits, dashes. Must equal the backend's billbull.tenant.code / Spring profile.">
+        <Field label="Business name"><Input value={f.name} onChange={set('name')} required /></Field>
+        <Field label="Code" hint="Short name used in the web address. Lowercase letters, digits, dashes.">
           <Input value={f.code} onChange={onCode} disabled={!creating} required pattern="[a-z0-9][a-z0-9\-]{1,39}" />
         </Field>
-        <Field label="Business name"><Input value={f.name} onChange={set('name')} required /></Field>
         <Field label="Plan">
           <Select value={f.planCode} onChange={set('planCode')}>
             <option value="">No plan (everything, unlimited)</option>
             {(plans || []).filter((p) => p.active || p.code === f.planCode).map((p) => <option key={p.code} value={p.code}>{p.name} ({p.code})</option>)}
           </Select>
         </Field>
-        <Field label="Server" hint="e.g. VPS1 62.72.59.119"><Input value={f.serverLabel} onChange={set('serverLabel')} /></Field>
-        <Field label="App URL" hint="Where the client's users sign in."><Input type="url" value={f.appUrl} onChange={set('appUrl')} placeholder="https://client.billbull.app" /></Field>
-        <Field label="Agent URL" hint="Blank = same as the App URL."><Input type="url" value={f.agentUrl} onChange={set('agentUrl')} /></Field>
-        <Field label="Spring profile"><Input value={f.springProfile} onChange={set('springProfile')} /></Field>
-        <Field label="Backend port"><Input type="number" min="1" max="65535" value={f.backendPort} onChange={set('backendPort')} /></Field>
-        <Field label="Database name"><Input value={f.databaseName} onChange={set('databaseName')} /></Field>
-        <Field label="Domains" hint="One per line; the first is primary.">
-          <Textarea value={f.domains} onChange={set('domains')} rows={2} />
-        </Field>
+        <Field label="App URL" hint="Where the client's users sign in. Filled in from the code."><Input type="url" value={f.appUrl} onChange={set('appUrl')} placeholder="https://client.billbull.app" /></Field>
       </div>
       <div className="grid gap-4 md:grid-cols-3">
         <Field label="Contact name"><Input value={f.contactName} onChange={set('contactName')} /></Field>
@@ -85,6 +78,23 @@ export default function TenantForm({ initial, plans, creating, busy, onSubmit, o
         <Field label="Contact phone"><Input value={f.contactPhone} onChange={set('contactPhone')} /></Field>
       </div>
       <Field label="Internal notes"><Textarea value={f.notes} onChange={set('notes')} /></Field>
+
+      <div className="rounded-xl border border-slate-200 px-3 py-1.5">
+        <button type="button" aria-expanded={advanced} onClick={() => setAdvanced((a) => !a)} className="w-full py-1.5 text-left text-sm font-medium text-slate-700">
+          {advanced ? '▾' : '▸'} Server settings <span className="font-normal text-slate-400">filled in from the code; change only if this server differs</span>
+        </button>
+        {/* Kept in the page while closed; an invalid field opens the section so the browser can point at it. */}
+        <div className={cx('grid gap-4 py-3 md:grid-cols-2', !advanced && 'hidden')} onInvalidCapture={() => setAdvanced(true)}>
+          <Field label="Server" hint="e.g. VPS1 62.72.59.119"><Input value={f.serverLabel} onChange={set('serverLabel')} /></Field>
+          <Field label="Agent URL" hint="Blank = same as the App URL."><Input type="url" value={f.agentUrl} onChange={set('agentUrl')} /></Field>
+          <Field label="Spring profile"><Input value={f.springProfile} onChange={set('springProfile')} /></Field>
+          <Field label="Backend port"><Input type="number" min="1" max="65535" value={f.backendPort} onChange={set('backendPort')} /></Field>
+          <Field label="Database name"><Input value={f.databaseName} onChange={set('databaseName')} /></Field>
+          <Field label="Domains" hint="One per line; the first is primary.">
+            <Textarea value={f.domains} onChange={set('domains')} rows={2} />
+          </Field>
+        </div>
+      </div>
       <div className="flex gap-2">
         <Button type="submit" variant="accent" disabled={busy}>{busy ? 'Saving…' : creating ? 'Create client' : 'Save changes'}</Button>
         {onCancel && <Button variant="secondary" onClick={onCancel}>Cancel</Button>}

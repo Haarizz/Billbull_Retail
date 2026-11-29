@@ -6,7 +6,7 @@ backends on that server to `POST /api/fleet/report`. The panel:
 - **adds any client it doesn't know** (status *Onboarding*, no plan, no agent secret, so nothing is
   enforced on it and no calls are made to it). Code = the backend's Spring profile
   (`client1` = nest), name = its subdomain; both name and details can be edited in the panel.
-- **shows it on the live clients page** while it has no platform agent: *Online* (a till has a heartbeat in
+- **shows it on Who's online** while it has no platform agent: *Online* (a till has a heartbeat in
   the last 3 minutes), *Running*, *Down*, or *No report* (3 minutes without a report), with tills,
   open till sessions and today's invoices.
 
