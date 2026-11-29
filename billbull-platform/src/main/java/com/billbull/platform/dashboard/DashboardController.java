@@ -1,5 +1,6 @@
 package com.billbull.platform.dashboard;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,6 +20,8 @@ import com.billbull.platform.audit.AuditController;
 import com.billbull.platform.audit.AuditEventRepository;
 import com.billbull.platform.backup.BackupController;
 import com.billbull.platform.errors.ErrorLogController;
+import com.billbull.platform.fleet.FleetReport;
+import com.billbull.platform.fleet.FleetService;
 import com.billbull.platform.health.HealthSnapshot;
 import com.billbull.platform.health.HealthSnapshotRepository;
 import com.billbull.platform.tenant.Tenant;
@@ -40,14 +43,17 @@ public class DashboardController {
     private final AuditEventRepository audit;
 
     private final ErrorLogController errors;
+    private final FleetService fleet;
 
     public DashboardController(TenantRepository tenants, HealthSnapshotRepository snapshots,
-                               BackupController backups, AuditEventRepository audit, ErrorLogController errors) {
+                               BackupController backups, AuditEventRepository audit, ErrorLogController errors,
+                               FleetService fleet) {
         this.tenants = tenants;
         this.snapshots = snapshots;
         this.backups = backups;
         this.audit = audit;
         this.errors = errors;
+        this.fleet = fleet;
     }
 
     @GetMapping
@@ -77,8 +83,20 @@ public class DashboardController {
         }
 
         List<Map<String, Object>> attention = new ArrayList<>();
+        Map<Long, FleetReport> reports = fleet.latest();
+        Instant now = Instant.now();
         for (Tenant t : all) {
             HealthSnapshot s = latest.get(t.id);
+            // Known only from its server's report: judge it by that, not by the agent it doesn't have yet.
+            FleetReport report = reports.get(t.id);
+            if (report != null && (t.lastHealthStatus == null || "NOT_CONFIGURED".equals(t.lastHealthStatus))) {
+                if (!report.fresh(now)) {
+                    attention.add(issue(t, "HEALTH", "Server " + report.server() + " has stopped reporting"));
+                } else if (!report.running()) {
+                    attention.add(issue(t, "HEALTH", "Backend is not running on " + report.server()));
+                }
+                continue;
+            }
             if (t.lastHealthStatus != null && !"UP".equals(t.lastHealthStatus)) {
                 attention.add(issue(t, "HEALTH", "Health is " + t.lastHealthStatus
                         + (s != null && s.error != null ? ": " + s.error : "")));
