@@ -8,6 +8,7 @@ import { fmtDate, timeAgo } from '../ui/format';
 import { useLoad } from '../ui/useLoad';
 import { STATUSES, STATUS_HELP, dailySeries, shownMessage, sourceLabel } from './errors/errorLogic';
 import { DailyBars, ErrorStatusBadge, SeverityBadge, Tag } from './errors/errorUi';
+import { Bug } from 'lucide-react';
 
 function Facts({ rows }) {
   return (
@@ -71,6 +72,7 @@ export default function ErrorDetailPage() {
     <div className="space-y-4">
       <div className="text-sm"><Link to="/errors" className="text-slate-500 hover:text-slate-800">← Error logs</Link></div>
       <PageHeader
+        icon={Bug}
         title={(
           <span className="flex flex-wrap items-center gap-2">
             <SeverityBadge value={x.severity} /> {x.title}

@@ -4,6 +4,7 @@ import { platformApi } from '../api/client';
 import { Alert, Badge, Card, Input, PageHeader, Spinner, Table } from '../ui/kit';
 import { timeAgo } from '../ui/format';
 import { useLoad } from '../ui/useLoad';
+import { Database } from 'lucide-react';
 
 /** Picks the client whose database to open; the console itself is the client's "Database" tab. */
 export default function DatabasePage() {
@@ -18,6 +19,7 @@ export default function DatabasePage() {
   return (
     <div className="space-y-4">
       <PageHeader
+        icon={Database}
         title="Database console"
         subtitle="Run SQL, find what to optimise, watch live sessions and take backups — on one client's database at a time, through its signed agent."
       />

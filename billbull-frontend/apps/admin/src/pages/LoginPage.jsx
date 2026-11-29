@@ -2,7 +2,15 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { errorMessage, platformApi } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { Activity, Bug, Database, KeyRound, ShieldCheck } from 'lucide-react';
 import { Alert, Button, Field, Input } from '../ui/kit';
+
+const FEATURES = [
+  [Activity, 'Live presence', 'Who is signed in at every client, on which device.'],
+  [Bug, 'Error intelligence', 'Faults explained in ERP terms, grouped and triaged.'],
+  [Database, 'Database console', 'Guarded, audited access through each client agent.'],
+  [ShieldCheck, 'Tamper-evident audit', 'Every action hash-chained and append-only.'],
+];
 
 /**
  * Three steps: password → (first time) scan the QR code and confirm a code → (afterwards) the
@@ -60,14 +68,39 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-[#FFF8E7] to-white p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-[#FDE6A9] bg-white p-6 shadow-sm">
-        <div className="mb-5 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F5C742] font-extrabold text-slate-900">BB</div>
-          <div>
-            <h1 className="text-lg font-semibold text-slate-900">BillBull Platform</h1>
-            <p className="text-xs text-slate-500">Staff sign-in. Client accounts sign in on their own site.</p>
+    <div className="grid min-h-screen bg-white lg:grid-cols-[1.05fr_1fr]">
+      <aside className="relative hidden overflow-hidden bg-[#0b1220] p-12 text-white lg:flex lg:flex-col">
+        <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-[#F5C742]/20 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-40 -left-20 h-96 w-96 rounded-full bg-sky-500/10 blur-3xl" />
+        <div className="relative flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#F8D56B] to-[#F0B90B] font-extrabold text-slate-900">BB</span>
+          <span className="text-lg font-semibold">BillBull Platform</span>
+        </div>
+        <div className="relative mt-auto max-w-md">
+          <h2 className="text-3xl font-semibold leading-tight tracking-tight">Every BillBull client, <span className="text-[#F5C742]">one control center.</span></h2>
+          <p className="mt-3 text-sm leading-relaxed text-slate-400">Plans, health, live usage, errors, backups and support access for every shop, from a single place.</p>
+          <ul className="mt-8 space-y-4">
+            {FEATURES.map(([Icon, title, text]) => (
+              <li key={title} className="flex gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-[#F5C742] ring-1 ring-inset ring-white/10"><Icon className="h-4 w-4" /></span>
+                <span><span className="block text-sm font-medium">{title}</span><span className="block text-xs text-slate-400">{text}</span></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="relative mt-12 text-xs text-slate-500">admin.billbull.app · staff only</div>
+      </aside>
+
+      <div className="flex items-center justify-center bg-gradient-to-b from-[#FFF8E7] to-white p-6 lg:bg-none">
+      <div className="w-full max-w-sm">
+        <div className="mb-8">
+          <div className="mb-6 flex items-center gap-3 lg:hidden">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F5C742] font-extrabold text-slate-900">BB</span>
+            <span className="text-lg font-semibold text-slate-900">BillBull Platform</span>
           </div>
+          <span className="mb-4 hidden h-11 w-11 items-center justify-center rounded-xl bg-slate-900 text-white lg:inline-flex"><KeyRound className="h-5 w-5" /></span>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{step.stage === 'PASSWORD' ? 'Sign in' : 'Two-step sign-in'}</h1>
+          <p className="mt-1 text-sm text-slate-500">Staff sign-in. Client accounts sign in on their own site.</p>
         </div>
 
         {step.stage === 'PASSWORD' && (
@@ -104,6 +137,7 @@ export default function LoginPage() {
             </button>
           </form>
         )}
+      </div>
       </div>
     </div>
   );
