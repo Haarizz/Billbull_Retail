@@ -1065,6 +1065,9 @@ const ListView = ({
     );
 };
 
+// Rows per page in the session item table and the approval review's variance list.
+const ITEM_PAGE_SIZE = 50;
+
 const SessionView = ({
     selectedSession,
     refreshSelectedSession,
@@ -1104,14 +1107,44 @@ const SessionView = ({
     setIsBulkBinModalOpen,
     binCapacityViolations = [],
     isItemDeleting = false,
+    showNotif,
 }) => {
     const [itemSearchQuery, setItemSearchQuery] = useState('');
     // BB-016: Filter items by search query
-    const items = (selectedSession?.items || []).filter(item =>
-        !itemSearchQuery ||
-        item.productName?.toLowerCase().includes(itemSearchQuery.toLowerCase()) ||
-        item.sku?.toLowerCase().includes(itemSearchQuery.toLowerCase()) ||
-        item.barcode?.toLowerCase().includes(itemSearchQuery.toLowerCase())
+    const sessionItems = selectedSession?.items;
+    const items = React.useMemo(() => {
+        const all = sessionItems || [];
+        const q = itemSearchQuery.toLowerCase();
+        if (!q) return all;
+        return all.filter(item =>
+            item.productName?.toLowerCase().includes(q) ||
+            item.sku?.toLowerCase().includes(q) ||
+            item.barcode?.toLowerCase().includes(q)
+        );
+    }, [sessionItems, itemSearchQuery]);
+
+    // Client-side pagination for the item table. A session can hold thousands of lines (an
+    // opening stock of 2,300 products froze the page when every row, with its bin selector and
+    // count input, was rendered at once). Export and the summary still work on the full list.
+    const [itemPage, setItemPage] = useState(0);
+    useEffect(() => { setItemPage(0); }, [itemSearchQuery, selectedSession?.id]);
+    const itemTotalPages = Math.max(1, Math.ceil(items.length / ITEM_PAGE_SIZE));
+    const currentItemPage = Math.min(itemPage, itemTotalPages - 1);
+    const pagedItems = items.slice(currentItemPage * ITEM_PAGE_SIZE, (currentItemPage + 1) * ITEM_PAGE_SIZE);
+
+    // A scan updates an item that may sit on another page: show the page that holds it.
+    useEffect(() => {
+        if (!lastScannedItem) return;
+        const index = items.findIndex(it => lastScannedItem.id != null
+            ? String(it.id) === String(lastScannedItem.id)
+            : String(it.productId) === String(lastScannedItem.productId));
+        if (index >= 0) setItemPage(Math.floor(index / ITEM_PAGE_SIZE));
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- follow scans, not every list change
+    }, [lastScannedItem, lastScannedAt]);
+
+    const capacityViolationIds = React.useMemo(
+        () => new Set(binCapacityViolations.map(v => v.itemId)),
+        [binCapacityViolations]
     );
 
     const [entryMode, setEntryMode] = useState('scan'); // 'scan' or 'manual'
@@ -1420,9 +1453,9 @@ const SessionView = ({
                             </thead>
                             {items.length > 0 ? (
                                 <tbody className="divide-y divide-slate-100">
-                                    {items.map((item, idx) => (
+                                    {pagedItems.map((item, idx) => (
                                         <tr key={item.id} className={`hover:bg-slate-50/50 transition-colors cursor-pointer ${!item.binId ? 'bg-red-50/30' : ''}`} onClick={() => openCountModal(item)}>
-                                            <td className="px-4 py-2.5 text-[10px] text-slate-400 font-medium">{idx + 1}</td>
+                                            <td className="px-4 py-2.5 text-[10px] text-slate-400 font-medium">{currentItemPage * ITEM_PAGE_SIZE + idx + 1}</td>
                                             <td className="px-4 py-2.5">
                                                 <div className="flex items-center gap-3">
                                                     <div className="w-9 h-9 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center overflow-hidden shrink-0">
@@ -1465,12 +1498,12 @@ const SessionView = ({
                                                         title={!item.binId ? 'Assign a bin before counting' : (item.batchEnabled || item.expiryEnabled) ? 'Open the item to manage batches' : undefined}
                                                         placeholder="0"
                                                         className={`w-16 px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-900 text-center focus:ring-1 outline-none transition-all disabled:opacity-50 disabled:bg-slate-100 ${
-                                                            binCapacityViolations.some(v => v.itemId === item.id)
+                                                            capacityViolationIds.has(item.id)
                                                                 ? 'bg-red-50 border border-red-400 focus:ring-red-400'
                                                                 : 'bg-slate-50 border border-slate-200 focus:ring-amber-500'
                                                         }`}
                                                     />
-                                                    {binCapacityViolations.some(v => v.itemId === item.id) && (
+                                                    {capacityViolationIds.has(item.id) && (
                                                         <AlertTriangle className="h-3.5 w-3.5 text-red-500 shrink-0" title="Bin capacity exceeded" />
                                                     )}
                                                 </div>
@@ -1529,6 +1562,13 @@ const SessionView = ({
                                 <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">No items found</p>
                             </div>
                         )}
+                        <PaginationFooter
+                            page={currentItemPage}
+                            size={ITEM_PAGE_SIZE}
+                            totalElements={items.length}
+                            totalPages={itemTotalPages}
+                            onPageChange={setItemPage}
+                        />
                     </div>
                 </div>
 
@@ -2036,6 +2076,16 @@ const StockTaking = () => {
     const [countMode, setCountMode] = useState('add');
     // Undo history: each entry is { type: 'ADD_ITEM'|'UPDATE_COUNT', itemId, prevQty? }
     const [undoHistory, setUndoHistory] = useState([]);
+
+    // Approval review: the variance list is paged like the session table (same freeze risk).
+    const [reviewPage, setReviewPage] = useState(0);
+    useEffect(() => { if (isReviewModalOpen) setReviewPage(0); }, [isReviewModalOpen]);
+    const reviewVarianceItems = React.useMemo(
+        () => (selectedSession?.items || []).filter(i => i.variance !== 0 && i.countedQty !== null),
+        [selectedSession?.items]
+    );
+    const reviewTotalPages = Math.max(1, Math.ceil(reviewVarianceItems.length / ITEM_PAGE_SIZE));
+    const currentReviewPage = Math.min(reviewPage, reviewTotalPages - 1);
 
     // Derive bin capacity violations — checks the TOTAL of all items sharing the same bin,
     // not each item individually. e.g. Product1=100 + Product2=100 in BIN01 (cap 100) → violation.
@@ -3186,6 +3236,7 @@ const StockTaking = () => {
                     getStatusStyle={getStatusStyle}
                     binCapacityViolations={binCapacityViolations}
                     isItemDeleting={isItemDeleting}
+                    showNotif={showNotif}
                 />
             )}
 
@@ -3632,9 +3683,9 @@ const StockTaking = () => {
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-slate-100">
-                                            {selectedSession?.items?.filter(i => i.variance !== 0 && i.countedQty !== null).length > 0 ? (
-                                                selectedSession?.items?.filter(i => i.variance !== 0 && i.countedQty !== null).map((item, idx) => (
-                                                    <tr key={idx} className="hover:bg-slate-50 transition-colors">
+                                            {reviewVarianceItems.length > 0 ? (
+                                                reviewVarianceItems.slice(currentReviewPage * ITEM_PAGE_SIZE, (currentReviewPage + 1) * ITEM_PAGE_SIZE).map((item, idx) => (
+                                                    <tr key={item.id ?? idx} className="hover:bg-slate-50 transition-colors">
                                                         <td className="px-4 py-3">
                                                             <div className="text-[11px] font-bold text-slate-900 truncate max-w-[200px]">{item.productName || item.name}</div>
                                                             <div className="text-[9px] font-mono text-slate-500 mt-0.5">{item.sku}</div>
@@ -3657,6 +3708,15 @@ const StockTaking = () => {
                                         </tbody>
                                     </table>
                                 </div>
+                                {reviewVarianceItems.length > ITEM_PAGE_SIZE && (
+                                    <PaginationFooter
+                                        page={currentReviewPage}
+                                        size={ITEM_PAGE_SIZE}
+                                        totalElements={reviewVarianceItems.length}
+                                        totalPages={reviewTotalPages}
+                                        onPageChange={setReviewPage}
+                                    />
+                                )}
                             </div>
 
                             <div className="space-y-3">
