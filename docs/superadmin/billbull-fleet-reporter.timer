@@ -1,0 +1,11 @@
+# /etc/systemd/system/billbull-fleet-reporter.timer
+[Unit]
+Description=Run the BillBull fleet report every minute
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=60
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

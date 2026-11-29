@@ -11,6 +11,7 @@ import {
   clockTime,
   describeDevice,
   filterClients,
+  fromServer,
   initials,
   isProblem,
   matchesDevice,
@@ -26,6 +27,7 @@ const cx = (...c) => c.filter(Boolean).join(' ');
 const CONNECTION_STYLE = {
   ONLINE: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
   OFFLINE: 'bg-slate-100 text-slate-600 ring-slate-200',
+  RUNNING: 'bg-sky-50 text-sky-700 ring-sky-200',
   OUTDATED: 'bg-amber-50 text-amber-800 ring-amber-200',
   NOT_CONFIGURED: 'bg-slate-100 text-slate-500 ring-slate-200',
   AGENT_OFF: 'bg-slate-100 text-slate-500 ring-slate-200',
@@ -151,9 +153,14 @@ function ClientDetail({ row, now, showEarlier, onToggleEarlier }) {
   return (
     <div className="space-y-4 bg-slate-50/70 px-4 py-4">
       {row.error && <Alert kind={isProblem(row) ? 'error' : 'warn'}>{row.error}</Alert>}
+      {fromServer(row) && !isProblem(row) && (
+        <p className="text-sm text-slate-500">
+          Reported by server {row.server} {timeAgo(row.reportedAt, now)}. Who is signed in shows once this client is connected to the platform agent.
+        </p>
+      )}
       {!isProblem(row) && (
         <>
-          <div>
+          {!fromServer(row) && <div>
             <div className="mb-2 flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Devices</h3>
               {offlineCount > 0 && (
@@ -169,7 +176,7 @@ function ClientDetail({ row, now, showEarlier, onToggleEarlier }) {
                 {devices.map((d) => <DeviceCard key={d.deviceKey} d={d} now={now} />)}
               </div>
             )}
-          </div>
+          </div>}
           {(row.openPosSessions || []).length > 0 && (
             <div>
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Open till sessions</h3>
@@ -310,7 +317,7 @@ export default function LiveClientsPage() {
       <Alert>{error}</Alert>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <StatCard icon={Store} label="Clients online" value={`${t.clientsOnline ?? 0} / ${t.clients ?? 0}`} sub="Clients with someone signed in now" tone={t.clientsOnline ? 'green' : undefined} />
+        <StatCard icon={Store} label="Clients online" value={`${t.clientsOnline ?? 0} / ${t.clients ?? 0}`} sub="Clients with someone signed in or a till active now" tone={t.clientsOnline ? 'green' : undefined} />
         <StatCard icon={MonitorSmartphone} label="Devices online" value={t.devicesOnline ?? 0} sub={`${t.peopleOnline ?? 0} people · ${t.activeToday ?? 0} active today`}>
           <div className="mt-2 flex flex-wrap gap-1">
             {Object.entries(apps).map(([k, v]) => <Pill key={k} className={APP_STYLE[k] || APP_STYLE.OTHER}>{APP_LABEL[k] || k} {v}</Pill>)}
@@ -387,14 +394,14 @@ export default function LiveClientsPage() {
                       </td>
                       <td className="px-3 py-3"><ConnectionBadge value={r.connection} /></td>
                       <td className="px-3 py-3 text-right">
-                        <div className="font-semibold tabular-nums text-slate-900">{r.devicesOnline}</div>
+                        <div className="font-semibold tabular-nums text-slate-900">{fromServer(r) ? '—' : r.devicesOnline}</div>
                         {appEntries.length > 0 && (
                           <div className="mt-0.5 flex justify-end gap-2 text-[11px] text-slate-500">
                             {appEntries.map(([k, v]) => <span key={k} className="inline-flex items-center gap-0.5" title={APP_LABEL[k] || k}><AppIcon app={k} className="h-3 w-3" />{v}</span>)}
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{r.peopleOnline}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">{fromServer(r) ? '—' : r.peopleOnline}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{r.activeToday ?? '—'}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{r.pos ? `${r.pos.terminalsOnline} / ${r.pos.terminalsTotal}` : '—'}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{r.sales?.invoicesToday ?? '—'}</td>

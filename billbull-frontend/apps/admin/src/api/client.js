@@ -121,7 +121,6 @@ export const platformApi = {
   errorSyncState: () => data(api.get('/api/errors/sync-state')),
   errorCatalog: () => data(api.get('/api/errors/catalog')),
 
-
   announcements: () => data(api.get('/api/announcements')),
   announcement: (id) => data(api.get(`/api/announcements/${id}`)),
   createAnnouncement: (body) => data(api.post('/api/announcements', body)),

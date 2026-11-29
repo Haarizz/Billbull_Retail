@@ -12,6 +12,9 @@ export const APP_LABEL = {
 export const CONNECTION_LABEL = {
   ONLINE: 'Online',
   OFFLINE: 'Offline',
+  RUNNING: 'Running',
+  DOWN: 'Down',
+  NO_REPORT: 'No report',
   OUTDATED: 'Needs update',
   UNREACHABLE: 'Unreachable',
   AUTH_FAILED: 'Auth failed',
@@ -20,8 +23,11 @@ export const CONNECTION_LABEL = {
   ERROR: 'Error',
 };
 
-/** Rows that can't report presence at all (vs. reporting "nobody online"). */
-export const isProblem = (row) => !['ONLINE', 'OFFLINE'].includes(row?.connection);
+/** Rows that need attention: down, silent or broken (not merely "nobody online"). */
+export const isProblem = (row) => !['ONLINE', 'OFFLINE', 'RUNNING'].includes(row?.connection);
+
+/** Known from the server's report only, so who is signed in is unknown (not zero). */
+export const fromServer = (row) => row?.source === 'SERVER';
 
 /** "Chrome on Windows", "Safari on iPhone", "BillBull POS app on Windows". */
 export function describeDevice(userAgent) {

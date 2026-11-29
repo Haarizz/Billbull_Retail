@@ -42,6 +42,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/login", "/api/auth/mfa/verify", "/api/auth/mfa/enroll").permitAll()
                         // Server-side backup script: authenticated by its own token in BackupController.
                         .requestMatchers("/api/backups/report").permitAll()
+                        // Server reporter: authenticated by its own token in FleetController.
+                        .requestMatchers("/api/fleet/report").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         // Dump downloads: a browser navigation can't send the bearer token, so the
                         // URL carries a single-use, 2-minute ticket issued after a TOTP step-up.
