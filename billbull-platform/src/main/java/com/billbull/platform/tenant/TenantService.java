@@ -93,6 +93,38 @@ public class TenantService {
         return new WithSecret(t, secret);
     }
 
+    /**
+     * Registers a client a server reported that the registry doesn't know yet. No agent secret and no
+     * plan: the platform makes no calls to it and enforces nothing on it until someone connects it
+     * (rotate secret) and assigns a plan. A hostname another client already holds is left with them.
+     */
+    @Transactional
+    public Tenant registerDiscovered(String rawCode, String name, List<String> hosts, String server, Integer port,
+                                     String databaseName, String ip) {
+        String code = normaliseCode(rawCode);
+        List<String> free = hosts.stream()
+                .map(h -> h.trim().toLowerCase(Locale.ROOT))
+                .filter(h -> HOST.matcher(h).matches() && domains.findByHostIgnoreCase(h).isEmpty())
+                .distinct().toList();
+        Tenant t = new Tenant();
+        t.code = code;
+        t.name = clip(name, 200);
+        t.status = TenantStatus.ONBOARDING;
+        t.statusChangedAt = Instant.now();
+        t.appUrl = free.isEmpty() ? null : "https://" + free.get(0);
+        t.agentUrl = t.appUrl;
+        t.serverLabel = clip(server, 120);
+        t.springProfile = clip(code, 60);
+        t.backendPort = port != null && port > 0 && port <= 65535 ? port : null;
+        t.databaseName = blankToNull(clip(databaseName, 100));
+        t.createdBy = "server report";
+        tenants.save(t);
+        replaceDomains(t, free);
+        audit.record(PlatformPrincipal.system(), "TENANT_DISCOVERED", "Tenant", String.valueOf(t.id), t.id,
+                "Added " + t.code + " (" + t.name + ") reported by server " + server, ip);
+        return t;
+    }
+
     @Transactional
     public Tenant update(long id, TenantInput in, PlatformPrincipal actor, String ip) {
         Tenant t = get(id);

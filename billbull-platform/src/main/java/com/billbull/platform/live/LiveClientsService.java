@@ -20,6 +20,8 @@ import org.springframework.stereotype.Service;
 
 import com.billbull.platform.agent.AgentResponse;
 import com.billbull.platform.agent.TenantAgentClient;
+import com.billbull.platform.fleet.FleetReport;
+import com.billbull.platform.fleet.FleetService;
 import com.billbull.platform.tenant.Tenant;
 import com.billbull.platform.tenant.TenantRepository;
 import com.billbull.platform.tenant.TenantStatus;
@@ -29,6 +31,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /**
  * Live Clients: asks every non-archived tenant's agent who is signed in right now
  * ({@code GET /api/platform/presence}) in parallel and folds the answers into one fleet view.
+ *
+ * <p>A client with no working agent is shown from its server's last report ({@link FleetService})
+ * instead: running or down, tills and sales, but not who is signed in.
  *
  * <p>Nothing is stored: the page polls, and the whole result is cached for a few seconds so several
  * operators watching at once cost the tenants one call each. The 24-hour activity line comes from
@@ -43,6 +48,7 @@ public class LiveClientsService {
     private final TenantAgentClient agent;
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
+    private final FleetService fleet;
     private final long cacheMs;
     private final ExecutorService pool = Executors.newFixedThreadPool(8, r -> {
         Thread t = new Thread(r, "live-clients");
@@ -54,11 +60,12 @@ public class LiveClientsService {
     private volatile long cachedAt;
 
     public LiveClientsService(TenantRepository tenants, TenantAgentClient agent, JdbcTemplate jdbc, ObjectMapper mapper,
-                              @Value("${platform.live.cache-ms:10000}") long cacheMs) {
+                              FleetService fleet, @Value("${platform.live.cache-ms:10000}") long cacheMs) {
         this.tenants = tenants;
         this.agent = agent;
         this.jdbc = jdbc;
         this.mapper = mapper;
+        this.fleet = fleet;
         this.cacheMs = Math.max(1000, cacheMs);
     }
 
@@ -84,6 +91,8 @@ public class LiveClientsService {
                 return summarize(t, agent.get(t, "/api/platform/presence", "platform-live"), mapper);
             }));
         }
+        Map<Long, FleetReport> reports = fleet.latest();
+        Instant now = Instant.now();
         List<Map<String, Object>> rows = new ArrayList<>();
         for (int i = 0; i < list.size(); i++) {
             Map<String, Object> row;
@@ -93,6 +102,7 @@ public class LiveClientsService {
                 futures.get(i).cancel(true);
                 row = summarize(list.get(i), new AgentResponse(0, null, 15000, "timed out"), mapper);
             }
+            applyServerReport(row, reports.get(list.get(i).id), mapper, now);
             row.put("history", history.getOrDefault(list.get(i).id, List.of()));
             rows.add(row);
         }
@@ -184,6 +194,40 @@ public class LiveClientsService {
         return row;
     }
 
+    /**
+     * Fills a row the agent can't answer for from the server's report. An agent that answers, or one
+     * that should answer and fails (unreachable, bad secret), is left as it is.
+     */
+    static void applyServerReport(Map<String, Object> row, FleetReport report, ObjectMapper mapper, Instant now) {
+        String current = (String) row.get("connection");
+        if (report == null || !List.of("NOT_CONFIGURED", "AGENT_OFF", "OUTDATED").contains(current)) return;
+        JsonNode b = report.data();
+        row.put("source", "SERVER");
+        row.put("server", report.server());
+        row.put("reportedAt", report.reportedAt().toString());
+        row.put("latencyMs", null);
+        if (!report.fresh(now)) {
+            row.put("connection", "NO_REPORT");
+            row.put("error", "The server " + report.server() + " has stopped reporting; this client's state is unknown.");
+            return;
+        }
+        if (!report.running()) {
+            row.put("connection", "DOWN");
+            row.put("error", "Service " + b.path("unit").asText("?") + " is " + b.path("state").asText("unknown")
+                    + (b.path("listening").asBoolean(false) ? "" : " and nothing is listening on its port") + ".");
+            return;
+        }
+        if (b.path("pos").isObject()) row.put("pos", mapper.convertValue(b.get("pos"), Map.class));
+        if (b.path("sales").isObject()) row.put("sales", mapper.convertValue(b.get("sales"), Map.class));
+        if (b.path("openPosSessions").isArray()) {
+            row.put("openPosSessions", mapper.convertValue(b.get("openPosSessions"), List.class));
+        }
+        row.put("lastActivityAt", b.path("lastActivityAt").asText(null));
+        // A till with a recent heartbeat is the one sign of a person at work these builds can give.
+        row.put("connection", b.path("pos").path("terminalsOnline").asLong(0) > 0 ? "ONLINE" : "RUNNING");
+        row.put("error", null);
+    }
+
     static Map<String, Object> totals(List<Map<String, Object>> rows) {
         int online = 0;
         int devices = 0;
@@ -198,7 +242,7 @@ public class LiveClientsService {
         for (Map<String, Object> r : rows) {
             String c = (String) r.get("connection");
             if ("ONLINE".equals(c)) online++;
-            if ("ONLINE".equals(c) || "OFFLINE".equals(c)) reporting++;
+            if ("ONLINE".equals(c) || "OFFLINE".equals(c) || "RUNNING".equals(c)) reporting++;
             devices += ((Number) r.get("devicesOnline")).intValue();
             people += ((Number) r.get("peopleOnline")).intValue();
             if (r.get("activeToday") instanceof Number n) activeToday += n.longValue();
