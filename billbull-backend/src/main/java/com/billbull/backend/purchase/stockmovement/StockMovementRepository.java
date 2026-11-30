@@ -298,6 +298,25 @@ public interface StockMovementRepository
                         @Param("warehouseId") Long warehouseId,
                         @Param("productId") Long productId);
 
+        // Bins holding stock for several products, optionally limited to one warehouse and/or
+        // branch: [productId, binId, qty], largest holding first. Used to show a product's
+        // rack zone/locator on item pickers when the product form has none set.
+        @Query("""
+                            SELECT sm.productId, sm.binId, COALESCE(SUM(sm.quantity), 0)
+                            FROM StockMovement sm
+                            WHERE sm.productId IN :productIds
+                              AND sm.binId IS NOT NULL
+                              AND (:warehouseId IS NULL OR sm.warehouseId = :warehouseId)
+                              AND (:branchId IS NULL OR sm.branchId = :branchId)
+                            GROUP BY sm.productId, sm.binId
+                            HAVING SUM(sm.quantity) > 0
+                            ORDER BY SUM(sm.quantity) DESC
+                        """)
+        List<Object[]> findStockedBinsForProducts(
+                        @Param("productIds") java.util.Collection<Long> productIds,
+                        @Param("warehouseId") Long warehouseId,
+                        @Param("branchId") Long branchId);
+
         // ✅ Per-bin stock snapshot: used by stock-take session creation to create one item per (product, bin)
         // Returns rows for both located (binId != null) and unlocated (binId = null) stock
         @Query("""
