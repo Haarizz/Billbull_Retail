@@ -156,8 +156,19 @@ describe('printThermalReceiptWithConfiguredPrinter — dispatch', () => {
       ...over,
     });
 
-  it('resolves the printer from the invoice branch/terminal first', async () => {
+  it('resolves the printer from the current till, not the invoice\'s original terminal', async () => {
+    // Reprinting a sale made on another counter must use this till's printer.
     const ctx = setup();
+    await act(async () => { await send(ctx); });
+    expect(resolvePrinterForContext).toHaveBeenCalledWith([PRINTER], {
+      deviceType: 'RECEIPT_PRINTER',
+      branchId: 7,
+      terminalId: 'TERM-01',
+    });
+  });
+
+  it('falls back to the invoice branch/terminal when there is no current till', async () => {
+    const ctx = setup({ currentTerminal: null });
     await act(async () => { await send(ctx); });
     expect(resolvePrinterForContext).toHaveBeenCalledWith([PRINTER], {
       deviceType: 'RECEIPT_PRINTER',
