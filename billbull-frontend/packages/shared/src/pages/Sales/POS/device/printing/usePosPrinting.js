@@ -145,10 +145,16 @@ export function usePosPrinting({
     escPosBase64,
     title = 'BillBull POS Receipt',
   }) => {
+    // The printer is the one physically at THIS till, not the one at the till that made
+    // the sale. A reprint of an older invoice carries its original posTerminalId; letting
+    // that win made every terminal-scoped printer here ineligible, so reprinting another
+    // counter's sale failed with "No receipt printer is configured" (Royal Gifts,
+    // 2026-11-29). The invoice's own branch/terminal is only a fallback for a caller
+    // with no terminal at all.
     const printer = resolvePrinterForContext(printerConfigs, {
       deviceType: 'RECEIPT_PRINTER',
-      branchId: full.branchId || currentTerminal?.branchId || null,
-      terminalId: full.posTerminalId || currentTerminal?.terminalId || null,
+      branchId: currentTerminal?.branchId || full.branchId || null,
+      terminalId: currentTerminal?.terminalId || full.posTerminalId || null,
     });
     if (!printer) {
       throw new Error('No receipt printer is configured for this terminal. Set one up in Settings → Devices.');

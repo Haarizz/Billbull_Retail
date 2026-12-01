@@ -46,6 +46,17 @@ public class ProductHomeBinService {
         this.branchAccessService = branchAccessService;
     }
 
+    /** productId → home bin id in one warehouse, for the products that have one there. */
+    @Transactional(readOnly = true)
+    public java.util.Map<Long, Long> homeBinIds(java.util.Collection<Long> productIds, Long warehouseId) {
+        java.util.Map<Long, Long> out = new java.util.HashMap<>();
+        if (warehouseId == null || productIds == null || productIds.isEmpty()) return out;
+        for (Object[] row : repository.findBinIdsForProductsInWarehouse(productIds, warehouseId)) {
+            out.putIfAbsent((Long) row[0], (Long) row[1]);
+        }
+        return out;
+    }
+
     @Transactional(readOnly = true)
     public List<HomeBinView> list(Long productId) {
         Product product = requireProduct(productId);

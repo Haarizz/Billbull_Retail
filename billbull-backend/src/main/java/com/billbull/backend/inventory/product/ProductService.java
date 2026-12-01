@@ -343,6 +343,60 @@ public class ProductService {
         return ctx != null ? ctx.activeBranchId() : null;
     }
 
+    /**
+     * Rack zone + locator per product for the item pickers: {zoneName, locatorName}.
+     * The product form's own Zone/Locator win. When they are blank (most products: staff set a
+     * bin through receiving/putaway/stock take, not the form), they come from a bin's locator and
+     * zone: the product's home bin in the requested warehouse, else the bin holding most of its
+     * stock (in that warehouse, or the active branch), else the bin on the product form.
+     */
+    java.util.Map<Long, String[]> rackLocations(List<Long> ids,
+                                                java.util.Map<Long, ProductInventoryPolicy> inventoryMap,
+                                                Long warehouseId) {
+        java.util.Map<Long, String[]> out = new java.util.HashMap<>();
+        java.util.Set<Long> needBin = new java.util.LinkedHashSet<>();
+        for (Long id : ids) {
+            ProductInventoryPolicy inv = inventoryMap.get(id);
+            String zone = inv != null && inv.getZone() != null ? inv.getZone().getName() : null;
+            String locator = inv != null && inv.getLocator() != null ? inv.getLocator().getName() : null;
+            out.put(id, new String[] { zone, locator });
+            if (zone == null || locator == null) needBin.add(id);
+        }
+        if (needBin.isEmpty()) return out;
+
+            java.util.Map<Long, Long> binFor = new java.util.HashMap<>();
+            if (homeBinService != null && warehouseId != null) {
+                binFor.putAll(homeBinService.homeBinIds(needBin, warehouseId));
+            }
+            List<Long> noHome = needBin.stream().filter(id -> !binFor.containsKey(id)).toList();
+            if (!noHome.isEmpty()) {
+                Long branchId = warehouseId == null ? activeBranchId() : null;
+                // Rows come largest holding first, so the first bin seen per product wins.
+                for (Object[] row : stockMovementRepo.findStockedBinsForProducts(noHome, warehouseId, branchId)) {
+                    binFor.putIfAbsent((Long) row[0], (Long) row[1]);
+                }
+            }
+            for (Long id : needBin) {
+                ProductInventoryPolicy inv = inventoryMap.get(id);
+                if (!binFor.containsKey(id) && inv != null && inv.getBin() != null) {
+                    binFor.put(id, inv.getBin().getId());
+                }
+            }
+            if (binFor.isEmpty()) return out;
+
+            java.util.Map<Long, com.billbull.backend.inventory.warehouse.Bin> bins = binRepo
+                    .findAllByIdInEager(new java.util.HashSet<>(binFor.values())).stream()
+                    .collect(Collectors.toMap(com.billbull.backend.inventory.warehouse.Bin::getId, b -> b, (a, b) -> a));
+            binFor.forEach((productId, binId) -> {
+                com.billbull.backend.inventory.warehouse.Bin bin = bins.get(binId);
+                if (bin == null || bin.getLocator() == null) return;
+                String[] loc = out.get(productId);
+                if (loc[1] == null) loc[1] = bin.getLocator().getName();
+                if (loc[0] == null && bin.getLocator().getZone() != null) loc[0] = bin.getLocator().getZone().getName();
+            });
+        return out;
+    }
+
     private <T> T firstNonNull(T preferred, T fallback) {
         return preferred != null ? preferred : fallback;
     }
@@ -1348,6 +1402,8 @@ public class ProductService {
         }
 
 
+        java.util.Map<Long, String[]> rack = rackLocations(ids, inventoryMap, warehouseId);
+
         List<java.util.Map<String, Object>> content = products.stream().map(p -> {
             java.util.Map<String, Object> item = new java.util.HashMap<>();
             item.put("id", p.getId());
@@ -1390,8 +1446,8 @@ public class ProductService {
             item.put("defaultUnitId", inv != null && inv.getDefaultUnit() != null ? inv.getDefaultUnit().getId() : null);
             // Rack zone + locator from the product's inventory setup, shown on the item
             // pickers so staff can find the shelf. Already loaded with the policy.
-            item.put("zoneName", inv != null && inv.getZone() != null ? inv.getZone().getName() : null);
-            item.put("locatorName", inv != null && inv.getLocator() != null ? inv.getLocator().getName() : null);
+            item.put("zoneName", rack.get(p.getId())[0]);
+            item.put("locatorName", rack.get(p.getId())[1]);
 
             item.put("maxDiscount", p.getMaxDiscount());
             // POS Default Discount %: what the till applies on add (maxDiscount is only the cap).
@@ -1614,6 +1670,8 @@ public class ProductService {
         java.util.Map<Long, Integer> stockMap = new java.util.HashMap<>();
         stockMap.putAll(batchBranchScopedStockForPos(ids));
 
+        java.util.Map<Long, String[]> rack = rackLocations(ids, inventoryMap, null);
+
         return products.stream().map(p -> {
             java.util.Map<String, Object> item = new java.util.HashMap<>();
             item.put("id", p.getId());
@@ -1653,8 +1711,8 @@ public class ProductService {
             item.put("defaultUnitId", inv != null && inv.getDefaultUnit() != null ? inv.getDefaultUnit().getId() : null);
             // Rack zone + locator from the product's inventory setup, shown on the item
             // pickers so staff can find the shelf. Already loaded with the policy.
-            item.put("zoneName", inv != null && inv.getZone() != null ? inv.getZone().getName() : null);
-            item.put("locatorName", inv != null && inv.getLocator() != null ? inv.getLocator().getName() : null);
+            item.put("zoneName", rack.get(p.getId())[0]);
+            item.put("locatorName", rack.get(p.getId())[1]);
 
             item.put("maxDiscount", p.getMaxDiscount());
             // POS Default Discount %: what the till applies on add (maxDiscount is only the cap).

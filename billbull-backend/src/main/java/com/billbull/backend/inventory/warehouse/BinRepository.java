@@ -16,6 +16,10 @@ public interface BinRepository extends JpaRepository<Bin, Long> {
     @Query("SELECT b FROM Bin b JOIN FETCH b.locator l JOIN FETCH l.zone WHERE b.id = :id")
     Optional<Bin> findByIdEager(@Param("id") Long id);
 
+    /** Bins with locator + zone loaded, for resolving several products' rack location at once. */
+    @Query("SELECT b FROM Bin b JOIN FETCH b.locator l JOIN FETCH l.zone WHERE b.id IN :ids")
+    List<Bin> findAllByIdInEager(@Param("ids") Collection<Long> ids);
+
     List<Bin> findByLocatorId(Long locatorId);
 
     List<Bin> findByLocatorIdIn(Collection<Long> locatorIds);
