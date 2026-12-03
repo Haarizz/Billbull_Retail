@@ -99,6 +99,7 @@ public class PosTerminalService {
                                 || t.getStatus() == PosTerminalStatus.ARCHIVED) {
                             throw terminalUnavailable(t.getStatus());
                         }
+                        t.setBranchName(branch.getName()); // follow branch renames
                         t.setLastSeenAt(LocalDateTime.now());
                         t.setLastHeartbeatAt(LocalDateTime.now());
                         stampUser(t);
@@ -127,6 +128,7 @@ public class PosTerminalService {
                     || t.getStatus() == PosTerminalStatus.ARCHIVED) {
                 throw terminalUnavailable(t.getStatus());
             }
+            t.setBranchName(branch.getName()); // follow branch renames
             t.setLastSeenAt(LocalDateTime.now());
             t.setLastHeartbeatAt(LocalDateTime.now());
             stampUser(t);
