@@ -1,17 +1,74 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Search, Plus, X, Box, Loader2, ChevronLeft, ChevronRight, Clock, Folder, Package, Tag, MapPin } from 'lucide-react';
+import {
+    Search, Plus, Sparkles, X, Box, Loader2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
+    Clock, Package, Tag, MapPin, LayoutList, LayoutGrid, Filter, ArrowUpDown, Barcode, Layers,
+    ShieldCheck, CalendarClock, Hash, Percent, AlertTriangle, ShoppingCart, Boxes, Info,
+} from 'lucide-react';
 import { getProductRackLocation } from '@billbull/shared/utils/productRackLocation';
 import { getImageUrl } from '@billbull/shared/utils/urlUtils';
 import { getProductsList, getProductById } from '@billbull/shared/api/productsApi';
+import { getDepartments } from '@billbull/shared/api/departmentsApi';
+import { getBrands } from '@billbull/shared/api/brandsApi';
 import QuickAddProductModal from '@billbull/shared/components/inventory/QuickAddProductModal';
 import CurrencyAmount from '@billbull/shared/components/CurrencyAmount';
+import CostValue from '@billbull/shared/components/CostValue';
 import toast from 'react-hot-toast';
 import { pickSalesItemPrice } from '../utils/salesPricing';
 import { useBranch } from '@billbull/shared/context/BranchContext';
 const PAGE_SIZE = 15;
 const RECENT_KEY = 'billbull_recent_products';
 const MAX_RECENT = 5;
+const VIEW_KEY = 'billbull_product_selector_view';
+const SORT_KEY = 'billbull_product_selector_sort';
+const SORT_OPTIONS = [
+    { value: 'name', label: 'Name (A – Z)' },
+    { value: 'code', label: 'Item code' },
+    { value: 'latest', label: 'Newest first' },
+];
+const LOW_STOCK_LIMIT = 10;
+
+const readPref = (key, allowed, fallback) => {
+    try {
+        const value = localStorage.getItem(key);
+        return allowed.includes(value) ? value : fallback;
+    } catch {
+        return fallback;
+    }
+};
+
+const writePref = (key, value) => {
+    try { localStorage.setItem(key, value); } catch { /* private mode */ }
+};
+
+const asList = (data) => (Array.isArray(data) ? data : Array.isArray(data?.content) ? data.content : []);
+
+const toFiniteNumber = (value) => {
+    if (value == null || value === '') return null;
+    const n = parseFloat(value);
+    return Number.isFinite(n) ? n : null;
+};
+
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Bolds the part of `text` that matches the search term. */
+const Highlight = ({ text, query }) => {
+    const value = text == null ? '' : String(text);
+    const term = (query || '').trim();
+    if (!term || !value) return value;
+    const parts = value.split(new RegExp(`(${escapeRegExp(term)})`, 'ig'));
+    return parts.map((part, i) => (
+        part.toLowerCase() === term.toLowerCase()
+            ? <mark key={i} className="bg-amber-100 text-slate-900 rounded-sm px-0.5">{part}</mark>
+            : <React.Fragment key={i}>{part}</React.Fragment>
+    ));
+};
+
+const stockState = (stock) => {
+    if (stock > LOW_STOCK_LIMIT) return { key: 'ok', label: 'In stock', dot: 'bg-emerald-500', text: 'text-emerald-700', chip: 'bg-emerald-50 text-emerald-700 border-emerald-100' };
+    if (stock > 0) return { key: 'low', label: 'Low stock', dot: 'bg-amber-500', text: 'text-amber-600', chip: 'bg-amber-50 text-amber-700 border-amber-100' };
+    return { key: 'out', label: 'Out of stock', dot: 'bg-red-500', text: 'text-red-600', chip: 'bg-red-50 text-red-600 border-red-100' };
+};
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -148,28 +205,85 @@ const saveRecent = (product) => {
     return next;
 };
 
-const StockBadge = ({ stock }) => {
-    if (stock > 10) return <span className="text-emerald-600 font-bold">{stock}</span>;
-    if (stock > 0) return <span className="text-orange-500 font-bold">{stock}</span>;
-    return <span className="text-red-500 font-bold">Out of stock</span>;
-};
-
 // ── Skeleton ──────────────────────────────────────────────────────────────────
 
-const SkeletonCard = () => (
-    <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-sm flex justify-between items-center animate-pulse">
-        <div className="flex gap-4 flex-1">
-            <div className="w-12 h-12 shrink-0 bg-slate-200 rounded-md" />
-            <div className="flex-1 space-y-2 pt-1">
-                <div className="h-3 bg-slate-200 rounded w-1/3" />
-                <div className="h-4 bg-slate-200 rounded w-2/3" />
-                <div className="h-3 bg-slate-200 rounded w-1/2" />
-            </div>
+const SkeletonRow = () => (
+    <div className="flex items-center gap-3 px-3 py-3 border-b border-slate-100 animate-pulse">
+        <div className="w-9 h-9 shrink-0 bg-slate-200 rounded-md" />
+        <div className="flex-1 space-y-1.5">
+            <div className="h-2.5 bg-slate-200 rounded w-24" />
+            <div className="h-3.5 bg-slate-200 rounded w-2/3" />
         </div>
-        <div className="ml-4 shrink-0 space-y-2 text-right">
-            <div className="h-5 bg-slate-200 rounded w-20 ml-auto" />
-            <div className="h-7 bg-slate-200 rounded w-24 ml-auto" />
-        </div>
+        <div className="h-3 bg-slate-200 rounded w-20" />
+        <div className="h-3 bg-slate-200 rounded w-12" />
+        <div className="h-4 bg-slate-200 rounded w-16" />
+        <div className="h-7 bg-slate-200 rounded w-20" />
+    </div>
+);
+
+// ── Presentational pieces ─────────────────────────────────────────────────────
+
+const Thumb = ({ product, size = 'w-9 h-9', icon = 16 }) => (
+    <div className={`${size} rounded-md bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0 overflow-hidden`}>
+        {product.image ? (
+            <img src={getImageUrl(product.image)} alt={product.name} className="w-full h-full object-cover" />
+        ) : (
+            <Package size={icon} className="text-slate-300" />
+        )}
+    </div>
+);
+
+const RackLocation = ({ rack, className = '', stacked = false }) => (
+    stacked ? (
+        // Narrow table column: zone and locator on their own lines so neither is cut off.
+        <span className={`flex items-start gap-1 text-slate-500 min-w-0 leading-tight ${className}`} data-testid="product-rack-location">
+            <MapPin size={12} className="text-slate-400 shrink-0 mt-0.5" />
+            <span className="min-w-0">
+                <span className="block truncate">Zone: <span className="font-semibold text-slate-700">{rack.zone || '-'}</span></span>
+                <span className="block truncate">Locator: <span className="font-semibold text-slate-700">{rack.locator || '-'}</span></span>
+            </span>
+        </span>
+    ) : (
+        <span className={`flex items-center gap-1 text-slate-500 min-w-0 ${className}`} data-testid="product-rack-location">
+            <MapPin size={12} className="text-slate-400 shrink-0" />
+            <span className="truncate">
+                Zone: <span className="font-semibold text-slate-700">{rack.zone || '-'}</span>
+                <span className="text-slate-300 mx-1">|</span>
+                Locator: <span className="font-semibold text-slate-700">{rack.locator || '-'}</span>
+            </span>
+        </span>
+    )
+);
+
+const TrackingFlags = ({ product }) => (
+    <>
+        {product.isSerial && (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-100" title="Serial tracked">
+                <Hash size={9} /> Serial
+            </span>
+        )}
+        {product.isBatch && (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-100" title="Batch tracked">
+                <Layers size={9} /> Batch
+            </span>
+        )}
+        {product.expiryEnabled && (
+            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-100" title={product.fefoEnabled ? 'Expiry tracked · FEFO' : 'Expiry tracked'}>
+                <CalendarClock size={9} /> {product.fefoEnabled ? 'FEFO' : 'Expiry'}
+            </span>
+        )}
+        {product.productType && product.productType !== 'GOODS' && product.productType !== 'STOCK' && (
+            <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                {String(product.productType).replace(/_/g, ' ').toLowerCase()}
+            </span>
+        )}
+    </>
+);
+
+const DetailRow = ({ label, children }) => (
+    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-dashed border-slate-100 last:border-0">
+        <span className="text-[11px] text-slate-500">{label}</span>
+        <span className="text-[12px] font-semibold text-slate-800 text-right min-w-0 truncate">{children}</span>
     </div>
 );
 
@@ -203,6 +317,10 @@ const ProductSelector = ({
     // When set, the inline-entry default price uses this master field
     // instead of the legacy retailPrice. Ignored in 'purchase' mode.
     salesItemPricePolicy = null,
+    // Sales Settings cost display ({ mode, key } from salesCostDisplay()); NORMAL when omitted.
+    // COST_CODE writes the card's cost in the shop's letter code and drops the GP %, which with
+    // the price beside it would give the cost away. Ignored in 'purchase' mode.
+    costDisplay = null,
     // FAST-ENTRY: when the parent opens the selector with a pre-typed
     // string (from the in-row inline search), seed the search and force
     // the first fetch with that query instead of an empty list.
@@ -222,7 +340,21 @@ const ProductSelector = ({
     const [entryQty, setEntryQty] = useState('1');
     const [entryPrice, setEntryPrice] = useState('');
     const [entryDisc, setEntryDisc] = useState('0');
+    const [hoverIdx, setHoverIdx] = useState(null);     // mouse preview (does not move the keyboard focus)
+    const [viewMode, setViewMode] = useState(() => readPref(VIEW_KEY, ['table', 'cards'], 'table'));
+    const [sortKey, setSortKey] = useState(() => readPref(SORT_KEY, SORT_OPTIONS.map(o => o.value), 'name'));
+    const [departmentId, setDepartmentId] = useState('');
+    const [brandId, setBrandId] = useState('');
+    const [departments, setDepartments] = useState([]);
+    const [brands, setBrands] = useState([]);
     const { activeBranchId } = useBranch();
+
+    // Department / brand / sort go to the server (the list is paginated there). A custom
+    // fetch function has its own query contract, so the filters are hidden for it.
+    const filtersEnabled = !customFetchFn;
+    const filtersRef = useRef({ departmentId: '', brandId: '', sort: 'name' });
+    const lookupsLoadedRef = useRef(false);
+    const prevFilterKeyRef = useRef(null);
 
     const debounceRef = useRef(null);
     const abortRef = useRef(null);   // AbortController for current in-flight request
@@ -235,6 +367,11 @@ const ProductSelector = ({
     const inlineEntryEnabled = typeof onInlineAdd === 'function';
     const priceLabel = mode === 'purchase' ? 'Cost' : 'Price';
 
+    // Keep the filter ref current before any other effect in this render fetches.
+    useEffect(() => {
+        filtersRef.current = { departmentId, brandId, sort: sortKey };
+    });
+
     // ── Fetch (with AbortController) ─────────────────────────────────────────
     const fetchProducts = useCallback(async (query, pageNum, whId) => {
         if (abortRef.current) abortRef.current.abort();
@@ -242,10 +379,15 @@ const ProductSelector = ({
         abortRef.current = controller;
 
         setLoading(true);
+        setHoverIdx(null);
         try {
+            const filters = filtersRef.current;
             const data = customFetchFn
                 ? await customFetchFn(query, pageNum, PAGE_SIZE, controller.signal)
-                : await getProductsList(pageNum, PAGE_SIZE, query, controller.signal, whId);
+                : await getProductsList(
+                    pageNum, PAGE_SIZE, query, controller.signal, whId,
+                    filters.departmentId || null, filters.brandId || null, null, null, filters.sort || null,
+                );
             setProducts(data.content || []);
             setTotalFound(data.totalElements || 0);
             setTotalPages(data.totalPages || 0);
@@ -415,12 +557,43 @@ const ProductSelector = ({
             setEntryQty('1');
             setEntryPrice('');
             setEntryDisc('0');
+            setHoverIdx(null);
+            // Department / brand filters are per-visit: a filter left over from the last
+            // line would silently hide products the next time the picker opens.
+            setDepartmentId('');
+            setBrandId('');
+            filtersRef.current = { ...filtersRef.current, departmentId: '', brandId: '' };
         }
 
         return () => {
             active = false;
         };
     }, [isOpen, warehouseId, activeBranchId, loadRecentProducts]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Department / brand lists for the filter bar, loaded once. A role without access to
+    // them just gets no filter options; the picker itself keeps working.
+    useEffect(() => {
+        if (!isOpen || !filtersEnabled || lookupsLoadedRef.current) return;
+        lookupsLoadedRef.current = true;
+        getDepartments().then(d => setDepartments(asList(d))).catch(() => setDepartments([]));
+        getBrands().then(b => setBrands(asList(b))).catch(() => setBrands([]));
+    }, [isOpen, filtersEnabled]);
+
+    // A filter / sort change re-runs the current search from page 1.
+    useEffect(() => {
+        const key = `${departmentId}|${brandId}|${sortKey}`;
+        const changed = prevFilterKeyRef.current !== null && prevFilterKeyRef.current !== key;
+        prevFilterKeyRef.current = key;
+        if (!isOpen || !changed || !filtersEnabled) return;
+        filtersRef.current = { departmentId, brandId, sort: sortKey };
+        setPage(0);
+        fetchProducts(searchQuery, 0, warehouseId);
+    }, [departmentId, brandId, sortKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const changeViewMode = (mode) => { setViewMode(mode); writePref(VIEW_KEY, mode); };
+    const changeSort = (value) => { setSortKey(value); writePref(SORT_KEY, value); };
+    const clearFilters = () => { setDepartmentId(''); setBrandId(''); };
+    const hasActiveFilters = Boolean(departmentId || brandId);
 
     // Debounce search → always reset to page 0
     useEffect(() => {
@@ -448,6 +621,7 @@ const ProductSelector = ({
         switch (e.key) {
             case 'ArrowDown':
                 e.preventDefault();
+                setHoverIdx(null);
                 setFocusedIdx(prev => {
                     const next = Math.min(prev + 1, products.length - 1);
                     // Scroll focused card into view
@@ -457,11 +631,20 @@ const ProductSelector = ({
                 break;
             case 'ArrowUp':
                 e.preventDefault();
+                setHoverIdx(null);
                 setFocusedIdx(prev => {
                     const next = Math.max(prev - 1, -1);
                     if (next >= 0) listRef.current?.children[next]?.scrollIntoView({ block: 'nearest' });
                     return next;
                 });
+                break;
+            case 'PageDown':
+                e.preventDefault();
+                handlePageChange(page + 1);
+                break;
+            case 'PageUp':
+                e.preventDefault();
+                handlePageChange(page - 1);
                 break;
             case 'Enter':
                 e.preventDefault();
@@ -520,76 +703,466 @@ const ProductSelector = ({
     // Show recently-selected section only when search is empty and we have recents
     const showRecent = !searchQuery && recentProducts.length > 0 && !initialLoad;
 
+    // ── Display helpers (pure presentation; selection logic lives above) ────────
+    const isPurchase = mode === 'purchase';
+    const showCost = isPurchase || costDisplay?.mode !== 'HIDDEN';
+    // GP next to a price gives a coded cost away, so it only shows when cost is in the clear.
+    const showGp = isPurchase || !costDisplay || costDisplay.mode === 'NORMAL';
+    const costDisplayFor = isPurchase ? null : costDisplay;
+
+    const describe = (product) => {
+        const linePrice = isPurchase
+            ? (product.cost != null ? parseFloat(product.cost) : 0)
+            : pickSalesItemPrice(product, salesItemPricePolicy);
+        const cost = toFiniteNumber(product.cost);
+        const gpRaw = linePrice > 0 && cost != null ? ((linePrice - cost) / linePrice) * 100 : null;
+        const gp = product.gp ?? (gpRaw != null ? `${gpRaw.toFixed(1)}%` : null);
+        const stock = Number(product.stock ?? 0) || 0;
+        return {
+            linePrice,
+            cost,
+            gp,
+            gpRaw,
+            stock,
+            state: stockState(stock),
+            category: product.category ?? product.departmentName ?? 'General',
+            unit: product.unitName ?? product.unit ?? '',
+            rack: getProductRackLocation(product),
+        };
+    };
+
+    const previewIdx = hoverIdx ?? focusedIdx;
+    const previewProduct = previewIdx != null && previewIdx >= 0 ? products[previewIdx] : null;
+    const firstRow = totalFound === 0 ? 0 : page * PAGE_SIZE + 1;
+    const lastRow = Math.min(totalFound, page * PAGE_SIZE + products.length);
+    const actionText = inlineEntryEnabled ? 'Select' : actionLabel;
+
+    // Inline entry: running line total + a below-cost warning (only when cost is in the clear).
+    const entryTotals = (() => {
+        if (!selectedProduct) return null;
+        const q = parseFloat(entryQty) || 0;
+        const p = parseFloat(entryPrice) || 0;
+        const d = Math.min(Math.max(parseFloat(entryDisc) || 0, 0), 100);
+        const gross = q * p;
+        const discount = gross * (d / 100);
+        const net = gross - discount;
+        const cost = toFiniteNumber(selectedProduct.cost);
+        const unitNet = p * (1 - d / 100);
+        const belowCost = !isPurchase && showGp && cost != null && cost > 0 && q > 0 && unitNet < cost;
+        const minPrice = toFiniteNumber(selectedProduct.minPrice);
+        const belowMin = !isPurchase && minPrice != null && minPrice > 0 && p > 0 && p < minPrice;
+        const stock = Number(selectedProduct.stock ?? 0) || 0;
+        const overStock = !isPurchase && q > stock;
+        return { gross, discount, net, belowCost, belowMin, minPrice, overStock, stock };
+    })();
+
+    const kbd = 'px-1.5 py-0.5 border border-slate-200 border-b-2 rounded bg-white text-[10px] font-sans font-semibold text-slate-600';
+    const selectCls = 'h-9 rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 text-[12px] font-medium text-slate-700 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-50 max-w-[170px]';
+
+    const renderSelectButton = (product, compact = false) => (
+        <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); handleMouseSelect(product); }}
+            className={`bg-[#F5C742] text-slate-900 rounded-md font-bold flex items-center gap-1.5 hover:bg-[#EAB308] active:scale-[0.98] transition-all shadow-sm ${compact ? 'px-3 py-1.5 text-[11px]' : 'px-4 py-1.5 text-[11px]'}`}
+        >
+            <Plus size={12} strokeWidth={2.5} /> {actionText}
+        </button>
+    );
+
+
+
+
+    // ── Row (table view) ────────────────────────────────────────────────────────
+    const TABLE_COLS = 'grid grid-cols-[28px_minmax(0,2.6fr)_minmax(0,1.15fr)_minmax(0,1.35fr)_64px_84px_118px_96px] gap-3 items-center';
+
+    const renderTableRow = (product, idx) => {
+        const d = describe(product);
+        const isFocused = idx === focusedIdx;
+        const isHovered = idx === hoverIdx;
+        return (
+            <div
+                key={product.id}
+                onClick={() => handleMouseSelect(product)}
+                onMouseEnter={() => setHoverIdx(idx)}
+                className={`${TABLE_COLS} px-3 py-2 border-b border-slate-100 cursor-pointer transition-colors relative
+                    ${isFocused ? 'bg-emerald-50/70 shadow-[inset_3px_0_0_0_#10b981]' : isHovered ? 'bg-slate-50' : 'bg-white'}
+                    ${d.state.key === 'out' ? 'text-slate-500' : ''}`}
+            >
+                <span className="text-[10px] font-mono text-slate-400 text-right">{page * PAGE_SIZE + idx + 1}</span>
+
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <Thumb product={product} />
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[10.5px] font-bold text-slate-500 tracking-wider font-mono truncate">
+                                <Highlight text={product.code} query={searchQuery} />
+                            </span>
+                            <TrackingFlags product={product} />
+                        </div>
+                        <div className="font-semibold text-slate-800 text-[13px] leading-tight truncate" title={product.name}>
+                            <Highlight text={product.name} query={searchQuery} />
+                        </div>
+                        <div className="text-[10.5px] text-slate-400 truncate">
+                            {product.sku && product.sku !== product.code && <>SKU <Highlight text={product.sku} query={searchQuery} /></>}
+                            {product.barcode && <>{product.sku && product.sku !== product.code ? ' · ' : ''}<Barcode size={10} className="inline -mt-0.5 mr-0.5" /><Highlight text={product.barcode} query={searchQuery} /></>}
+                            {!product.barcode && !(product.sku && product.sku !== product.code) && (product.description || product.localName || '')}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="min-w-0">
+                    <span className="inline-block max-w-full truncate text-[10px] px-2 py-0.5 text-blue-700 bg-blue-50 rounded font-semibold uppercase tracking-wide">{d.category}</span>
+                    {product.brandName && <div className="text-[10.5px] text-slate-500 truncate mt-0.5 flex items-center gap-1"><Tag size={10} className="text-slate-400 shrink-0" />{product.brandName}</div>}
+                </div>
+
+                <RackLocation rack={d.rack} className="text-[11px]" stacked />
+
+                <span className="text-[11px] text-slate-600 truncate">{d.unit || '—'}</span>
+
+                <div className="text-right">
+                    <div className={`text-[13px] font-bold tabular-nums ${d.state.text}`}>{d.stock}</div>
+                    <div className="flex items-center justify-end gap-1 text-[9.5px] text-slate-400">
+                        <span className={`w-1.5 h-1.5 rounded-full ${d.state.dot}`} />{d.state.label}
+                    </div>
+                </div>
+
+                <div className="text-right min-w-0">
+                    <CurrencyAmount value={d.linePrice} className="text-[13.5px] font-bold text-slate-800 tabular-nums" />
+                    <div className="flex justify-end gap-1.5 text-[9.5px] text-slate-400 whitespace-nowrap">
+                        {d.cost != null && showCost && (
+                            <span>C: <CostValue value={d.cost} display={costDisplayFor} /></span>
+                        )}
+                        {d.gp != null && showGp && (
+                            <span className={d.gpRaw != null && d.gpRaw < 0 ? 'text-red-500 font-semibold' : ''}>GP {d.gp}</span>
+                        )}
+                    </div>
+                </div>
+
+                <div className="flex justify-end">
+                    {renderSelectButton(product, true)}
+                </div>
+            </div>
+        );
+    };
+
+    // ── Card (comfortable view) ─────────────────────────────────────────────────
+    const renderCard = (product, idx) => {
+        const d = describe(product);
+        const isFocused = idx === focusedIdx;
+        return (
+            <div
+                key={product.id}
+                onClick={() => handleMouseSelect(product)}
+                onMouseEnter={() => setHoverIdx(idx)}
+                className={`bg-white border rounded-lg p-3.5 flex justify-between items-start gap-4 cursor-pointer transition-all duration-150 mb-2.5
+                    ${d.state.key === 'out' ? 'opacity-85' : 'hover:shadow-md hover:border-emerald-200'}
+                    ${isFocused ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-md' : 'border-slate-200 shadow-sm'}`}
+            >
+                <div className="flex gap-3.5 flex-1 min-w-0">
+                    <Thumb product={product} size="w-14 h-14" icon={22} />
+                    <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+                            <span className="text-[11px] font-bold text-slate-500 tracking-wider font-mono"><Highlight text={product.code} query={searchQuery} /></span>
+                            <span className="text-[10px] px-2 py-0.5 text-blue-700 bg-blue-50 rounded font-semibold uppercase tracking-wide">{d.category}</span>
+                            <span className={`text-[10px] px-2 py-0.5 rounded font-semibold border ${d.state.chip}`}>{d.state.label}</span>
+                            <TrackingFlags product={product} />
+                        </div>
+                        <h3 className="font-bold text-slate-800 text-[14.5px] leading-snug truncate" title={product.name}>
+                            <Highlight text={product.name} query={searchQuery} />
+                        </h3>
+                        {(product.description || product.localName) && (
+                            <p className="text-[11px] text-slate-500 truncate">{product.description || product.localName}</p>
+                        )}
+                        <div className="flex items-center gap-x-4 gap-y-1 text-[11px] mt-1.5 flex-wrap">
+                            <span className="flex items-center gap-1.5 text-slate-500">
+                                <Boxes size={12} className="text-slate-400" /> Stock:
+                                <span className={`font-bold ${d.state.text}`}>{d.stock}</span>
+                                {d.unit && <span className="text-slate-400">{d.unit}</span>}
+                            </span>
+                            <span className="text-slate-400">SKU: <Highlight text={product.sku || '-'} query={searchQuery} /></span>
+                            {product.brandName && <span className="flex items-center gap-1 text-slate-500"><Tag size={11} className="text-slate-400" />{product.brandName}</span>}
+                            <RackLocation rack={d.rack} />
+                        </div>
+                    </div>
+                </div>
+                <div className="text-right shrink-0 flex flex-col items-end">
+                    <CurrencyAmount value={d.linePrice} className="text-[15px] font-bold text-slate-800 mb-1" />
+                    <div className="flex gap-2 mb-2.5 text-[9.5px] text-slate-400">
+                        {d.cost != null && showCost && <div>Cost: <CostValue value={d.cost} display={costDisplayFor} /></div>}
+                        {d.gp != null && showGp && <div>GP: {d.gp}</div>}
+                    </div>
+                    {renderSelectButton(product)}
+                </div>
+            </div>
+        );
+    };
+
+    // ── Detail pane ─────────────────────────────────────────────────────────────
+
+    const renderDetail = () => {
+        if (!previewProduct) {
+            return (
+                <div className="h-full flex flex-col items-center justify-center text-center px-6 text-slate-400">
+                    <Info size={28} className="mb-2 text-slate-300" />
+                    <p className="text-[12px] font-medium">Highlight an item to see its pricing, stock and tracking details.</p>
+                    <p className="text-[11px] mt-2">Use <kbd className={kbd}>↑</kbd> <kbd className={kbd}>↓</kbd> or hover a row.</p>
+                </div>
+            );
+        }
+        const p = previewProduct;
+        const d = describe(p);
+        const retail = toFiniteNumber(p.retailPrice ?? p.sellingPrice);
+        const minPrice = toFiniteNumber(p.minPrice);
+        const maxPrice = toFiniteNumber(p.maxPrice);
+        const wholesale = toFiniteNumber(p.wholesalePrice);
+        const tax = toFiniteNumber(p.salesTax);
+        const maxDisc = toFiniteNumber(p.maxDiscount);
+        const units = Array.isArray(p.availableUnits) ? p.availableUnits.filter(Boolean) : [];
+        const unitAmounts = isPurchase ? (p.unitCosts || {}) : (p.unitPrices || {});
+        const showUnitAmounts = !isPurchase || showCost;
+        const packingBarcodes = Array.isArray(p.packings) ? p.packings.filter(pk => pk?.barcode) : [];
+
+        return (
+            <div className="p-4 space-y-4">
+                <div className="flex gap-3">
+                    <Thumb product={p} size="w-16 h-16" icon={24} />
+                    <div className="min-w-0">
+                        <div className="text-[10.5px] font-mono font-bold text-slate-500 tracking-wider">{p.code}</div>
+                        <div className="text-[14px] font-bold text-slate-800 leading-snug line-clamp-2" title={p.name}>{p.name}</div>
+                        {p.localName && <div className="text-[12px] text-slate-500 truncate" dir="auto">{p.localName}</div>}
+                    </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                    <span className="text-[10px] px-2 py-0.5 text-blue-700 bg-blue-50 rounded font-semibold uppercase tracking-wide">{d.category}</span>
+                    {p.brandName && <span className="text-[10px] px-2 py-0.5 text-slate-700 bg-slate-100 rounded font-semibold">{p.brandName}</span>}
+                    <TrackingFlags product={p} />
+                </div>
+
+                {/* Stock */}
+                <div className={`rounded-lg border p-3 ${d.state.chip}`}>
+                    <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider opacity-80">On hand</span>
+                        <span className="flex items-center gap-1 text-[10px] font-bold uppercase"><span className={`w-1.5 h-1.5 rounded-full ${d.state.dot}`} />{d.state.label}</span>
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1.5">
+                        <span className="text-[22px] font-extrabold tabular-nums leading-none">{d.stock}</span>
+                        <span className="text-[11px] font-semibold opacity-80">{d.unit}</span>
+                    </div>
+                    <div className="mt-2 text-[11px]"><RackLocation rack={d.rack} /></div>
+                </div>
+
+                {/* Pricing */}
+                <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Pricing</div>
+                    <div className="rounded-lg border border-slate-200 px-3 py-1">
+                        <DetailRow label={isPurchase ? 'Line cost' : 'Line price (policy)'}>
+                            <CurrencyAmount value={d.linePrice} className="text-emerald-700" />
+                        </DetailRow>
+                        {!isPurchase && retail != null && <DetailRow label="Retail"><CurrencyAmount value={retail} /></DetailRow>}
+                        {!isPurchase && minPrice != null && minPrice > 0 && <DetailRow label="Min sale"><CurrencyAmount value={minPrice} /></DetailRow>}
+                        {!isPurchase && maxPrice != null && maxPrice > 0 && <DetailRow label="Max sale"><CurrencyAmount value={maxPrice} /></DetailRow>}
+                        {!isPurchase && wholesale != null && wholesale > 0 && <DetailRow label="Wholesale"><CurrencyAmount value={wholesale} /></DetailRow>}
+                        {d.cost != null && showCost && !isPurchase && <DetailRow label="Cost"><CostValue value={d.cost} display={costDisplayFor} /></DetailRow>}
+                        {d.gp != null && showGp && !isPurchase && (
+                            <DetailRow label="Gross margin">
+                                <span className={d.gpRaw != null && d.gpRaw < 0 ? 'text-red-600' : 'text-slate-800'}>{d.gp}</span>
+                            </DetailRow>
+                        )}
+                        {tax != null && <DetailRow label={<span className="flex items-center gap-1"><Percent size={10} />{isPurchase ? 'Sales tax' : 'VAT'}</span>}>{tax}%</DetailRow>}
+                        {!isPurchase && maxDisc != null && maxDisc > 0 && <DetailRow label="Max discount">{maxDisc}%</DetailRow>}
+                    </div>
+                </div>
+
+                {/* Units of measure */}
+                {units.length > 0 && (
+                    <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Units of measure</div>
+                        <div className="rounded-lg border border-slate-200 divide-y divide-slate-100">
+                            {units.map(u => {
+                                const conv = toFiniteNumber(p.unitConversions?.[u]);
+                                const amount = toFiniteNumber(unitAmounts?.[u]);
+                                return (
+                                    <div key={u} className="flex items-center justify-between px-3 py-1.5 text-[11.5px]">
+                                        <span className="font-semibold text-slate-700">{u}{conv != null && conv !== 1 && <span className="ml-1 font-normal text-slate-400">× {conv}</span>}</span>
+                                        {showUnitAmounts && amount != null && (
+                                            isPurchase
+                                                ? <CostValue value={amount} display={null} className="text-slate-700" />
+                                                : <CurrencyAmount value={amount} className="text-slate-700" />
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+
+                {/* Identifiers */}
+                <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Identifiers</div>
+                    <div className="rounded-lg border border-slate-200 px-3 py-1">
+                        <DetailRow label="SKU"><span className="font-mono">{p.sku || '—'}</span></DetailRow>
+                        {packingBarcodes.length > 0 ? packingBarcodes.slice(0, 4).map((pk, i) => (
+                            <DetailRow key={`${pk.barcode}-${i}`} label={<span className="flex items-center gap-1"><Barcode size={11} />{pk.unit?.name || 'Barcode'}</span>}>
+                                <span className="font-mono">{pk.barcode}</span>
+                            </DetailRow>
+                        )) : (
+                            <DetailRow label={<span className="flex items-center gap-1"><Barcode size={11} />Barcode</span>}><span className="font-mono">{p.barcode || '—'}</span></DetailRow>
+                        )}
+                    </div>
+                </div>
+
+                {p.description && (
+                    <p className="text-[11.5px] text-slate-500 leading-relaxed">{p.description}</p>
+                )}
+
+                <button
+                    type="button"
+                    onClick={() => handleMouseSelect(p)}
+                    className="w-full flex items-center justify-center gap-2 bg-[#F5C742] hover:bg-[#EAB308] text-slate-900 rounded-lg py-2.5 text-[12.5px] font-bold shadow-sm transition-colors"
+                >
+                    <ShoppingCart size={14} /> {inlineEntryEnabled ? 'Add this item' : actionLabel}
+                </button>
+            </div>
+        );
+    };
+
     // ── Render ────────────────────────────────────────────────────────────────
     return (
         <div
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 animate-in fade-in duration-200"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-3 sm:p-4 animate-in fade-in duration-200"
             onKeyDown={handleKeyDown}
         >
-            <div className="bg-white rounded-lg shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="bg-white rounded-xl shadow-2xl w-full max-w-[1240px] overflow-hidden flex flex-col h-[92vh] max-h-[92vh]">
 
                 {/* ── Header ── */}
-                <div className="p-5 border-b border-slate-100 bg-white space-y-4 flex-shrink-0 rounded-t-xl">
-                    <div className="flex justify-between items-start">
-                        <div>
-                            <h2 className="text-[17px] font-bold text-slate-800 mb-1">{title}</h2>
-                            <p className="text-[12px] text-slate-500">
-                                {inlineEntryEnabled ? (
-                                    <>
-                                        Type a product, press <kbd className="px-1 py-0.5 border rounded bg-slate-50 text-[10px] font-sans">Enter</kbd>, use <kbd className="px-1 py-0.5 border rounded bg-slate-50 text-[10px] font-sans">Tab</kbd> to move through qty and {priceLabel.toLowerCase()}, then <kbd className="px-1 py-0.5 border rounded bg-slate-50 text-[10px] font-sans">Tab</kbd> again to add the item.
-                                    </>
-                                ) : (
-                                    <>
-                                        Search below or use <kbd className="px-1 py-0.5 border rounded bg-slate-50 text-[10px] font-sans">↑</kbd> <kbd className="px-1 py-0.5 border rounded bg-slate-50 text-[10px] font-sans">↓</kbd> <kbd className="px-1 py-0.5 border rounded bg-slate-50 text-[10px] font-sans">Enter</kbd> <kbd className="px-1 py-0.5 border rounded bg-slate-50 text-[10px] font-sans">Esc</kbd> to navigate.
-                                    </>
-                                )}
-                            </p>
+                <div className="px-5 pt-4 pb-3 border-b border-slate-200 bg-gradient-to-b from-[#FFFBF0] to-white space-y-3 flex-shrink-0">
+                    <div className="flex justify-between items-start gap-4">
+                        <div className="flex items-start gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-lg bg-[#F5C742]/20 border border-[#FDE6A9] flex items-center justify-center shrink-0">
+                                <Package size={18} className="text-[#B7860B]" />
+                            </div>
+                            <div className="min-w-0">
+                                <h2 className="text-[16px] font-bold text-slate-800 leading-tight">{title}</h2>
+                                <p className="text-[11.5px] text-slate-500 mt-0.5">
+                                    {inlineEntryEnabled ? (
+                                        <>
+                                            Type a product, press <kbd className={kbd}>Enter</kbd>, use <kbd className={kbd}>Tab</kbd> to move through qty and {priceLabel.toLowerCase()}, then <kbd className={kbd}>Tab</kbd> again to add the item.
+                                        </>
+                                    ) : (
+                                        <>
+                                            Search below or use <kbd className={kbd}>↑</kbd> <kbd className={kbd}>↓</kbd> <kbd className={kbd}>Enter</kbd> <kbd className={kbd}>Esc</kbd> to navigate.
+                                        </>
+                                    )}
+                                </p>
+                            </div>
                         </div>
-                        <button onClick={onClose} className="text-slate-400 hover:text-slate-600 p-1">
+                        <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md p-1.5 transition-colors" title="Close (Esc)">
                             <X size={18} />
                         </button>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    {/* Search + actions */}
+                    <div className="flex items-center gap-2.5">
                         <div className="relative flex-1">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-500/80" size={16} />
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-600/80" size={16} />
                             <input
                                 ref={searchInputRef}
                                 type="text"
                                 placeholder="Search by item code, name, SKU, barcode..."
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                className="w-full pl-9 pr-4 py-2 text-sm border-2 border-emerald-500 rounded-lg focus:outline-none focus:ring-4 focus:ring-emerald-50 focus:border-emerald-500 transition-all text-slate-700 font-medium"
+                                className="w-full h-10 pl-9 pr-16 text-sm border-2 border-emerald-500 rounded-lg focus:outline-none focus:ring-4 focus:ring-emerald-50 focus:border-emerald-500 transition-all text-slate-700 font-medium bg-white"
                             />
-                            {loading && (
-                                <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                                    <Loader2 size={16} className="animate-spin text-emerald-500" />
-                                </div>
-                            )}
+                            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                                {loading && <Loader2 size={15} className="animate-spin text-emerald-500" />}
+                                {searchQuery && (
+                                    <button
+                                        type="button"
+                                        onClick={() => { setSearchQuery(''); searchInputRef.current?.focus(); }}
+                                        className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                                        title="Clear search"
+                                        tabIndex={-1}
+                                    >
+                                        <X size={14} />
+                                    </button>
+                                )}
+                            </div>
                         </div>
                         <button
+                            type="button"
                             onClick={() => setShowQuickAdd(true)}
-                            className="shrink-0 flex items-center justify-center gap-1.5 px-4 py-2 bg-slate-900 text-white rounded-lg text-[13px] font-bold shadow-sm hover:bg-slate-800 transition-all"
+                            className="shrink-0 h-10 flex items-center justify-center gap-1.5 px-4 border border-[#F5C742] bg-[#FFF8E7] hover:bg-[#FDE6A9] text-slate-900 rounded-lg text-[13px] font-bold shadow-sm transition-colors"
                         >
-                            <Plus size={16} /> New Product
+                            <Sparkles size={16} className="text-[#C99A12]" /> Quick Create
                         </button>
                     </div>
 
+                    {/* Filter / view bar */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                        {filtersEnabled && (
+                            <>
+                                <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-500 mr-0.5"><Filter size={12} /> Filters</span>
+                                <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)} className={selectCls} title="Department" tabIndex={-1}>
+                                    <option value="">All departments</option>
+                                    {departments.map(dep => <option key={dep.id} value={dep.id}>{dep.name}</option>)}
+                                </select>
+                                <select value={brandId} onChange={(e) => setBrandId(e.target.value)} className={selectCls} title="Brand" tabIndex={-1}>
+                                    <option value="">All brands</option>
+                                    {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                                </select>
+                                {hasActiveFilters && (
+                                    <button type="button" onClick={clearFilters} className="h-9 px-2.5 text-[11px] font-semibold text-slate-500 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors" tabIndex={-1}>
+                                        Clear
+                                    </button>
+                                )}
+                                <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-500 ml-2"><ArrowUpDown size={12} /> Sort</span>
+                                <select value={sortKey} onChange={(e) => changeSort(e.target.value)} className={selectCls} title="Sort" tabIndex={-1}>
+                                    {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                                </select>
+                            </>
+                        )}
+                        <div className="ml-auto flex items-center rounded-lg border border-slate-200 p-0.5 bg-slate-50">
+                            <button
+                                type="button"
+                                onClick={() => changeViewMode('table')}
+                                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors ${viewMode === 'table' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500 hover:text-slate-700'}`}
+                                title="Compact list"
+                                tabIndex={-1}
+                            >
+                                <LayoutList size={13} /> List
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => changeViewMode('cards')}
+                                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors ${viewMode === 'cards' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500 hover:text-slate-700'}`}
+                                title="Cards"
+                                tabIndex={-1}
+                            >
+                                <LayoutGrid size={13} /> Cards
+                            </button>
+                        </div>
+                    </div>
+
                     {inlineEntryEnabled && selectedProduct && (
-                        <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 space-y-3">
+                        <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 space-y-2.5">
                             <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0">
-                                    <div className="text-[12px] font-bold text-slate-800 truncate">
-                                        {selectedProduct.name}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 truncate">
-                                        {selectedProduct.code || 'No code'} {selectedProduct.unitName ? `· ${selectedProduct.unitName}` : ''}
-                                        {(() => {
-                                            const rack = getProductRackLocation(selectedProduct);
-                                            return (rack.zone || rack.locator)
-                                                ? ` · Zone: ${rack.zone || '-'} | Locator: ${rack.locator || '-'}`
-                                                : '';
-                                        })()}
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                    <Thumb product={selectedProduct} />
+                                    <div className="min-w-0">
+                                        <div className="text-[12.5px] font-bold text-slate-800 truncate">
+                                            {selectedProduct.name}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 truncate">
+                                            {selectedProduct.code || 'No code'} {selectedProduct.unitName ? `· ${selectedProduct.unitName}` : ''}
+                                            {(() => {
+                                                const rack = getProductRackLocation(selectedProduct);
+                                                return (rack.zone || rack.locator)
+                                                    ? ` · Zone: ${rack.zone || '-'} | Locator: ${rack.locator || '-'}`
+                                                    : '';
+                                            })()}
+                                            {!isPurchase && ` · Stock: ${entryTotals?.stock ?? 0}`}
+                                        </div>
                                     </div>
                                 </div>
                                 <button
@@ -602,7 +1175,7 @@ const ProductSelector = ({
                                 </button>
                             </div>
 
-                            <div className="grid grid-cols-3 gap-3">
+                            <div className="grid grid-cols-[1fr_1fr_1fr_1.2fr] gap-3 items-end">
                                 <label className="space-y-1">
                                     <span className="block text-[11px] font-semibold text-slate-500">Qty</span>
                                     <input
@@ -662,7 +1235,32 @@ const ProductSelector = ({
                                         className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-50"
                                     />
                                 </label>
+
+                                <div className="rounded-lg bg-white border border-amber-200 px-3 py-1.5 text-right">
+                                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Line total{entryTotals?.discount > 0 ? ' (after disc.)' : ''}</div>
+                                    <CurrencyAmount value={entryTotals?.net ?? 0} className="text-[15px] font-extrabold text-slate-800 tabular-nums" />
+                                </div>
                             </div>
+
+                            {entryTotals && (entryTotals.belowCost || entryTotals.belowMin || entryTotals.overStock) && (
+                                <div className="flex flex-wrap gap-2">
+                                    {entryTotals.belowCost && (
+                                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-100 rounded px-2 py-0.5">
+                                            <AlertTriangle size={11} /> Net price is below cost
+                                        </span>
+                                    )}
+                                    {entryTotals.belowMin && (
+                                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-100/70 border border-amber-200 rounded px-2 py-0.5">
+                                            <AlertTriangle size={11} /> Below minimum sale price
+                                        </span>
+                                    )}
+                                    {entryTotals.overStock && (
+                                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-700 bg-orange-50 border border-orange-100 rounded px-2 py-0.5">
+                                            <AlertTriangle size={11} /> Qty exceeds stock on hand ({entryTotals.stock})
+                                        </span>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>
@@ -687,188 +1285,211 @@ const ProductSelector = ({
                     }}
                 />
 
-                {/* ── List ── */}
-                <div className="flex-1 overflow-y-auto p-4 bg-white min-h-[300px] relative">
-
-                    {/* Dimming overlay while refreshing (not first load) */}
-                    {loading && !initialLoad && (
-                        <div className="absolute inset-0 bg-white/60 z-10 flex items-center justify-center rounded pointer-events-none">
-                            <Loader2 size={28} className="animate-spin text-emerald-500" />
-                        </div>
-                    )}
-
-                    {/* Recently Selected */}
-                    {showRecent && (
-                        <div className="mb-6 animate-in fade-in slide-in-from-top-2 duration-300">
-                            <div className="flex items-center gap-2 mb-3">
-                                <Clock size={12} className="text-slate-400" />
-                                <h3 className="text-[11px] font-semibold text-slate-500">Recently Selected</h3>
-                            </div>
-                            <div className="flex gap-2 flex-wrap">
-                                {recentProducts.map(rp => (
-                                    <button
-                                        key={rp.id}
-                                        onClick={() => handleMouseSelect(rp)}
-                                        className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-full hover:border-emerald-400 hover:shadow-sm transition-all group"
-                                    >
-                                        {rp.image ? (
-                                            <img src={getImageUrl(rp.image)} alt="" className="w-4 h-4 rounded-sm object-cover" />
-                                        ) : (
-                                            <Package size={12} className="text-slate-400 group-hover:text-emerald-500" />
-                                        )}
-                                        <span className="text-[11px] font-bold text-slate-700">{rp.code}</span>
-                                        <span className="text-[11px] text-slate-500 max-w-[120px] truncate" title={rp.description || rp.name}>{rp.name}</span>
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-
-                    {!loading && !initialLoad && (
-                        <div className="text-[11px] font-medium text-slate-400 mb-3 ml-1">
-                            {searchQuery ? `Search Results for "${searchQuery}"` : 'All Products (A - Z)'}
-                        </div>
-                    )}
-
-                    {/* Skeleton — first load */}
-                    {initialLoad && loading && (
-                        <div className="space-y-3">
-                            {Array.from({ length: 5 }).map((_, i) => <SkeletonCard key={i} />)}
-                        </div>
-                    )}
-
-                    {/* Empty state */}
-                    {!loading && !initialLoad && products.length === 0 && (
-                        <div className="text-center py-10 text-slate-400">
-                            <Box size={32} className="mx-auto mb-2 text-slate-300" />
-                            {searchQuery
-                                ? <>No products match <strong>"{searchQuery}"</strong>.</>
-                                : 'No active products found.'}
-                        </div>
-                    )}
-
-                    {/* Product cards */}
-                    <div className="space-y-3" ref={listRef}>
-                        {products.map((product, idx) => {
-                            // Display the price that will actually be used as
-                            // the line default — driven by the configured Sales
-                            // Item Price Policy. Purchase mode is unaffected.
-                            const salesPrice = mode === 'purchase'
-                                ? (product.cost != null ? parseFloat(product.cost) : 0)
-                                : pickSalesItemPrice(product, salesItemPricePolicy);
-                            const cost = (product.cost != null && !isNaN(parseFloat(product.cost))) ? parseFloat(product.cost) : null;
-                            const gpRaw = salesPrice > 0 && cost != null ? ((salesPrice - cost) / salesPrice) * 100 : null;
-                            const gp = product.gp ?? (gpRaw != null ? `${gpRaw.toFixed(1)}%` : null);
-                            const category = product.category ?? product.departmentName ?? 'General';
-                            const stock = product.stock ?? 0;
-                            const unit = product.unitName ?? product.unit ?? '';
-                            const outOfStock = stock <= 0;
-                            const isFocused = idx === focusedIdx;
-                            const rack = getProductRackLocation(product);
-
-                            return (
-                                <div
-                                    key={product.id}
-                                    onClick={() => handleMouseSelect(product)}
-                                    className={`
-                                        bg-white border rounded p-4 flex justify-between items-start shadow-sm
-                                        cursor-pointer transition-all duration-200
-                                        ${outOfStock ? 'opacity-80' : 'hover:shadow-md hover:border-emerald-200'}
-                                        ${isFocused
-                                            ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-md bg-emerald-50/10'
-                                            : 'border-slate-200'}
-                                        mb-3
-                                    `}
-                                >
-                                    {/* Left: Product Info */}
-                                    <div className="flex gap-4 flex-1">
-                                        <div className="w-12 h-12 rounded bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0 overflow-hidden">
-                                            {product.image ? (
-                                                <img src={getImageUrl(product.image)} alt={product.name} className="w-full h-full object-cover" />
-                                            ) : (
-                                                <Package size={20} className="text-slate-300" />
-                                            )}
-                                        </div>
-                                        <div>
-                                            <div className="flex items-center gap-2 mb-1">
-                                                <span className="text-[11px] font-bold text-slate-500 tracking-wider font-mono">{product.code}</span>
-                                                <span className="text-[10px] px-2 py-0.5 text-blue-600 bg-blue-50/50 rounded font-medium">{category}</span>
-                                                {outOfStock ? (
-                                                    <span className="text-[10px] px-2 py-0.5 text-red-500 bg-red-50/50 rounded font-medium border border-red-100">out of stock</span>
-                                                ) : (
-                                                    <span className="text-[10px] px-2 py-0.5 text-emerald-600 bg-emerald-50/50 rounded font-medium">active</span>
-                                                )}
-                                            </div>
-                                            <h3 className="font-bold text-slate-800 text-[15px] mb-0.5">{product.name}</h3>
-                                            <p className="text-[11px] text-slate-500 mb-2">{product.description || 'Premium quality item.'}</p>
-
-                                            <div className="flex items-center gap-4 text-[11px]">
-                                                <span className="flex items-center gap-1.5 text-slate-500">
-                                                    <Package size={12} className="text-slate-400" /> Stock: <StockBadge stock={stock} />
-                                                </span>
-                                                <span className="text-slate-400">SKU: {product.sku || '-'}</span>
-                                                <span className="flex items-center gap-1 text-slate-500" data-testid="product-rack-location">
-                                                    <MapPin size={12} className="text-slate-400" />
-                                                    Zone: <span className="font-semibold text-slate-700">{rack.zone || '-'}</span>
-                                                    <span className="text-slate-300">|</span>
-                                                    Locator: <span className="font-semibold text-slate-700">{rack.locator || '-'}</span>
-                                                </span>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Right: Price & Action */}
-                                    <div className="text-right shrink-0 ml-4 flex flex-col items-end">
-                                        <CurrencyAmount value={salesPrice} className="text-[15px] font-bold text-slate-800 mb-1.5" />
-                                        <div className="flex gap-2 mb-3">
-                                            {cost != null && <div className="text-[9px] text-slate-400">Cost: <CurrencyAmount value={cost} /></div>}
-                                            {gp != null && <div className="text-[9px] text-slate-400">GP: {gp}</div>}
-                                        </div>
+                {/* ── Body: results + detail pane ── */}
+                <div className="flex-1 min-h-0 flex">
+                    <div className="flex-1 min-w-0 flex flex-col">
+                        {/* Recently Selected */}
+                        {showRecent && (
+                            <div className="px-4 pt-3 pb-2 border-b border-slate-100 animate-in fade-in slide-in-from-top-2 duration-300 flex-shrink-0">
+                                <div className="flex items-center gap-2 mb-2">
+                                    <Clock size={12} className="text-slate-400" />
+                                    <h3 className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Recently Selected</h3>
+                                </div>
+                                <div className="flex gap-2 flex-wrap">
+                                    {recentProducts.map(rp => (
                                         <button
-                                            onClick={(e) => { e.stopPropagation(); handleMouseSelect(product); }}
-                                            className="bg-[#FFD700] text-slate-800 px-4 py-1.5 rounded-md text-[11px] font-bold flex items-center gap-1.5 hover:bg-[#FACC15] transition-colors shadow-sm"
+                                            key={rp.id}
+                                            type="button"
+                                            onClick={() => handleMouseSelect(rp)}
+                                            className="flex items-center gap-2 px-3 py-1.5 bg-white border border-slate-200 rounded-full hover:border-emerald-400 hover:bg-emerald-50/40 hover:shadow-sm transition-all group"
                                         >
-                                            <Plus size={12} strokeWidth={2.5} /> {inlineEntryEnabled ? 'Select' : actionLabel}
+                                            {rp.image ? (
+                                                <img src={getImageUrl(rp.image)} alt="" className="w-4 h-4 rounded-sm object-cover" />
+                                            ) : (
+                                                <Package size={12} className="text-slate-400 group-hover:text-emerald-500" />
+                                            )}
+                                            <span className="text-[11px] font-bold text-slate-700 font-mono">{rp.code}</span>
+                                            <span className="text-[11px] text-slate-500 max-w-[140px] truncate" title={rp.description || rp.name}>{rp.name}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Result caption */}
+                        <div className="px-4 py-2 flex items-center justify-between text-[11px] flex-shrink-0">
+                            <span className="font-semibold text-slate-500">
+                                {searchQuery
+                                    ? <>Search results for <span className="text-slate-800">"{searchQuery}"</span></>
+                                    : `All Products (${SORT_OPTIONS.find(o => o.value === sortKey)?.label || 'A - Z'})`}
+                                {hasActiveFilters && <span className="ml-1.5 text-blue-600">· filtered</span>}
+                            </span>
+                            <span className="flex items-center gap-3 text-slate-400">
+                                <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />&gt; {LOW_STOCK_LIMIT}</span>
+                                <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-amber-500" />Low</span>
+                                <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-red-500" />Out</span>
+                            </span>
+                        </div>
+
+                        {/* Table header */}
+                        {viewMode === 'table' && (
+                            <div className={`${TABLE_COLS} px-3 py-2 mx-4 bg-slate-50 border border-slate-200 rounded-t-lg overflow-hidden [scrollbar-gutter:stable] text-[10px] font-bold uppercase tracking-wider text-slate-500 flex-shrink-0`}>
+                                <span className="text-right">#</span>
+                                <span>Item</span>
+                                <span>Category / Brand</span>
+                                <span>Location</span>
+                                <span>Unit</span>
+                                <span className="text-right">Stock</span>
+                                <span className="text-right">{isPurchase ? 'Cost' : 'Price'}</span>
+                                <span />
+                            </div>
+                        )}
+
+                        <div
+                            className={`flex-1 overflow-y-auto [scrollbar-gutter:stable] relative ${viewMode === 'table' ? 'mx-4 mb-3 border-x border-b border-slate-200 rounded-b-lg' : 'px-4 pb-3'}`}
+                            onMouseLeave={() => setHoverIdx(null)}
+                        >
+                            {/* Dimming overlay while refreshing (not first load) */}
+                            {loading && !initialLoad && (
+                                <div className="absolute inset-0 bg-white/60 z-10 flex items-center justify-center pointer-events-none">
+                                    <Loader2 size={26} className="animate-spin text-emerald-500" />
+                                </div>
+                            )}
+
+                            {/* Skeleton — first load */}
+                            {initialLoad && loading && (
+                                <div className={viewMode === 'table' ? '' : 'space-y-2.5'}>
+                                    {Array.from({ length: 8 }).map((_, i) => <SkeletonRow key={i} />)}
+                                </div>
+                            )}
+
+                            {/* Empty state */}
+                            {!loading && !initialLoad && products.length === 0 && (
+                                <div className="text-center py-14 text-slate-400">
+                                    <Box size={34} className="mx-auto mb-2 text-slate-300" />
+                                    <div className="text-[13px]">
+                                        {searchQuery
+                                            ? <>No products match <strong className="text-slate-600">"{searchQuery}"</strong>{hasActiveFilters ? ' with the current filters' : ''}.</>
+                                            : hasActiveFilters ? 'No products in the selected department / brand.' : 'No active products found.'}
+                                    </div>
+                                    <div className="mt-3 flex items-center justify-center gap-2">
+                                        {hasActiveFilters && (
+                                            <button type="button" onClick={clearFilters} className="px-3 py-1.5 rounded-md border border-slate-200 text-[12px] font-semibold text-slate-600 hover:bg-slate-50">
+                                                Clear filters
+                                            </button>
+                                        )}
+                                        <button type="button" onClick={() => setShowQuickAdd(true)} className="px-3 py-1.5 rounded-md border border-[#F5C742] bg-[#FFF8E7] text-[12px] font-bold text-slate-800 hover:bg-[#FDE6A9] flex items-center gap-1">
+                                            <Sparkles size={12} className="text-[#C99A12]" /> Create {searchQuery ? `"${searchQuery.trim()}"` : 'a product'}
                                         </button>
                                     </div>
                                 </div>
-                            );
-                        })}
+                            )}
+
+                            {/* Rows — listRef's direct children must be the rows (keyboard scroll-into-view) */}
+                            <div ref={listRef}>
+                                {products.map((product, idx) => (
+                                    viewMode === 'table' ? renderTableRow(product, idx) : renderCard(product, idx)
+                                ))}
+                            </div>
+                        </div>
                     </div>
+
+                    {/* Detail pane */}
+                    <aside className="hidden lg:block w-[300px] xl:w-[320px] shrink-0 border-l border-slate-200 bg-slate-50/60 overflow-y-auto">
+                        <div className="px-4 pt-3 pb-0 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            <ShieldCheck size={12} /> Item details
+                        </div>
+                        {renderDetail()}
+                    </aside>
                 </div>
 
                 {/* ── Footer — stable height, always rendered ── */}
-                <div className="p-4 border-t border-slate-100 bg-white flex justify-between items-center gap-3 flex-shrink-0">
-                    <span className="text-xs text-slate-500 min-w-[120px]">
-                        {loading ? 'Searching…' : `${totalFound} product(s) found`}
-                    </span>
+                <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50/70 flex justify-between items-center gap-3 flex-shrink-0">
+                    <div className="flex items-center gap-4 min-w-0">
+                        <span className="text-xs text-slate-600 min-w-[150px]">
+                            {loading
+                                ? 'Searching…'
+                                : totalFound > 0
+                                    ? <>Showing <b>{firstRow}–{lastRow}</b> of <b>{totalFound.toLocaleString()}</b> product(s)</>
+                                    : `${totalFound} product(s) found`}
+                        </span>
+                        <span className="hidden xl:flex items-center gap-2 text-[10.5px] text-slate-400">
+                            <span><kbd className={kbd}>↑</kbd><kbd className={kbd}>↓</kbd> move</span>
+                            <span><kbd className={kbd}>Enter</kbd> {inlineEntryEnabled ? 'qty/price' : 'select'}</span>
+                            <span><kbd className={kbd}>Tab</kbd> quick add</span>
+                            <span><kbd className={kbd}>PgUp</kbd><kbd className={kbd}>PgDn</kbd> page</span>
+                            <span><kbd className={kbd}>Esc</kbd> close</span>
+                        </span>
+                    </div>
 
                     {/* Pagination — always rendered, just disabled when N/A */}
                     <div className="flex items-center gap-1">
                         <button
+                            type="button"
+                            disabled={page === 0 || loading}
+                            onClick={() => handlePageChange(0)}
+                            className="p-1.5 rounded border border-slate-200 bg-white disabled:opacity-30 hover:bg-slate-50 disabled:cursor-not-allowed transition-colors"
+                            title="First page"
+                        >
+                            <ChevronsLeft size={14} />
+                        </button>
+                        <button
+                            type="button"
                             disabled={page === 0 || loading}
                             onClick={() => handlePageChange(page - 1)}
-                            className="p-1.5 rounded border border-slate-200 disabled:opacity-30 hover:bg-slate-50 disabled:cursor-not-allowed transition-colors"
-                            title="Previous page"
+                            className="p-1.5 rounded border border-slate-200 bg-white disabled:opacity-30 hover:bg-slate-50 disabled:cursor-not-allowed transition-colors"
+                            title="Previous page (PgUp)"
                         >
                             <ChevronLeft size={14} />
                         </button>
-                        <span className="text-xs text-slate-500 px-3 min-w-[70px] text-center">
-                            {totalPages > 0 ? `${page + 1} / ${totalPages}` : '—'}
+                        <span className="text-xs text-slate-500 px-2 min-w-[90px] text-center flex items-center justify-center gap-1">
+                            {totalPages > 0 ? (
+                                <>
+                                    <input
+                                        key={page}
+                                        type="number"
+                                        min={1}
+                                        max={totalPages}
+                                        defaultValue={page + 1}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                const target = parseInt(e.currentTarget.value, 10);
+                                                if (Number.isFinite(target)) handlePageChange(Math.min(Math.max(target, 1), totalPages) - 1);
+                                            }
+                                        }}
+                                        className="w-12 h-7 rounded border border-slate-200 bg-white text-center text-xs font-semibold text-slate-700 focus:border-emerald-500 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                                        title="Type a page and press Enter"
+                                        tabIndex={-1}
+                                    />
+                                    <span>/ {totalPages}</span>
+                                </>
+                            ) : '—'}
                         </span>
                         <button
+                            type="button"
                             disabled={page >= totalPages - 1 || loading}
                             onClick={() => handlePageChange(page + 1)}
-                            className="p-1.5 rounded border border-slate-200 disabled:opacity-30 hover:bg-slate-50 disabled:cursor-not-allowed transition-colors"
-                            title="Next page"
+                            className="p-1.5 rounded border border-slate-200 bg-white disabled:opacity-30 hover:bg-slate-50 disabled:cursor-not-allowed transition-colors"
+                            title="Next page (PgDn)"
                         >
                             <ChevronRight size={14} />
+                        </button>
+                        <button
+                            type="button"
+                            disabled={page >= totalPages - 1 || loading}
+                            onClick={() => handlePageChange(totalPages - 1)}
+                            className="p-1.5 rounded border border-slate-200 bg-white disabled:opacity-30 hover:bg-slate-50 disabled:cursor-not-allowed transition-colors"
+                            title="Last page"
+                        >
+                            <ChevronsRight size={14} />
                         </button>
                     </div>
 
                     <button
+                        type="button"
                         onClick={onClose}
-                        className="px-4 py-2 border border-slate-200 rounded text-xs font-bold hover:bg-slate-50 transition-colors"
+                        className="px-4 py-2 border border-slate-200 bg-white rounded-md text-xs font-bold hover:bg-slate-50 transition-colors"
                     >
                         Close
                     </button>
