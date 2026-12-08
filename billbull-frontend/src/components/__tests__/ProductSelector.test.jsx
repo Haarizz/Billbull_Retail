@@ -16,6 +16,9 @@ vi.mock('@billbull/shared/api/departmentsApi', () => ({
 vi.mock('@billbull/shared/api/brandsApi', () => ({
     getBrands: vi.fn(async () => [{ id: 9, name: 'Toyota' }]),
 }));
+vi.mock('@billbull/shared/api/stockAvailabilityApi', () => ({
+    getStockAvailability: vi.fn(),
+}));
 vi.mock('@billbull/shared/context/BranchContext', () => ({
     useBranch: () => ({ activeBranchId: 1 }),
 }));
@@ -24,6 +27,7 @@ vi.mock('@billbull/shared/components/inventory/QuickAddProductModal', () => ({
 }));
 
 import { getProductsList } from '@billbull/shared/api/productsApi';
+import { getStockAvailability } from '@billbull/shared/api/stockAvailabilityApi';
 import ProductSelector from '../ProductSelector';
 
 const product = (over = {}) => ({
@@ -76,6 +80,8 @@ beforeEach(() => {
     localStorage.clear();
     getProductsList.mockReset();
     getProductsList.mockResolvedValue(PAGE);
+    getStockAvailability.mockReset();
+    getStockAvailability.mockResolvedValue({ locations: [], incomingLpos: [] });
 });
 
 describe('ProductSelector', () => {
@@ -195,5 +201,33 @@ describe('ProductSelector', () => {
         expect(localStorage.getItem('billbull_product_selector_view')).toBe('cards');
         const list = screen.getAllByTestId('product-rack-location')[0].closest('.rounded-lg');
         expect(within(list).getByText('0W-20 OIL TOYOTA 1L')).toBeInTheDocument();
+    });
+
+    it('shows incoming stock from open LPOs for the highlighted item', async () => {
+        getStockAvailability.mockResolvedValue({
+            locations: [],
+            incomingLpos: [
+                { lpoNumber: 'LPO-2026-0041', supplierName: 'Al Futtaim Parts', quantity: 24, uom: 'PCS', expectedDate: '2099-01-15' },
+                { lpoNumber: 'LPO-2026-0007', supplierName: 'Gulf Motors', quantity: 6, uom: 'PCS', expectedDate: '2020-01-01' },
+            ],
+        });
+        renderSelector();
+        await screen.findAllByText('0W-20 OIL TOYOTA 1L');
+        const panel = await screen.findByTestId('incoming-lpos');
+        await waitFor(() => expect(within(panel).getByText('LPO-2026-0041')).toBeInTheDocument());
+        expect(getStockAvailability).toHaveBeenCalledWith('08880-84356', expect.anything());
+        expect(within(panel).getByText('Al Futtaim Parts')).toBeInTheDocument();
+        expect(within(panel).getByText(/Overdue/)).toBeInTheDocument();
+        expect(screen.getByTestId('incoming-on-order')).toHaveTextContent('+ 30 on order');
+    });
+
+    it('says when there are no open LPOs, and degrades quietly without access', async () => {
+        renderSelector();
+        await screen.findAllByText('0W-20 OIL TOYOTA 1L');
+        expect(await screen.findByText('No open purchase orders for this item.')).toBeInTheDocument();
+
+        getStockAvailability.mockRejectedValue(Object.assign(new Error('Forbidden'), { response: { status: 403 } }));
+        fireEvent.keyDown(searchInput(), { key: 'ArrowDown' });
+        expect(await screen.findByText('Incoming orders unavailable.')).toBeInTheDocument();
     });
 });

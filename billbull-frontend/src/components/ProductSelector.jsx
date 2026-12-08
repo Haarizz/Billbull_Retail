@@ -3,13 +3,14 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
     Search, Plus, Sparkles, X, Box, Loader2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
     Clock, Package, Tag, MapPin, LayoutList, LayoutGrid, Filter, ArrowUpDown, Barcode, Layers,
-    ShieldCheck, CalendarClock, Hash, Percent, AlertTriangle, ShoppingCart, Boxes, Info,
+    ShieldCheck, CalendarClock, Hash, Percent, AlertTriangle, ShoppingCart, Boxes, Info, Truck,
 } from 'lucide-react';
 import { getProductRackLocation } from '@billbull/shared/utils/productRackLocation';
 import { getImageUrl } from '@billbull/shared/utils/urlUtils';
 import { getProductsList, getProductById } from '@billbull/shared/api/productsApi';
 import { getDepartments } from '@billbull/shared/api/departmentsApi';
 import { getBrands } from '@billbull/shared/api/brandsApi';
+import { getStockAvailability } from '@billbull/shared/api/stockAvailabilityApi';
 import QuickAddProductModal from '@billbull/shared/components/inventory/QuickAddProductModal';
 import CurrencyAmount from '@billbull/shared/components/CurrencyAmount';
 import CostValue from '@billbull/shared/components/CostValue';
@@ -354,6 +355,8 @@ const ProductSelector = ({
     const filtersEnabled = !customFetchFn;
     const filtersRef = useRef({ departmentId: '', brandId: '', sort: 'name' });
     const lookupsLoadedRef = useRef(false);
+    const incomingCacheRef = useRef(new Map());          // itemCode → 'loading' | 'done'
+    const [incomingByCode, setIncomingByCode] = useState({});
     const prevFilterKeyRef = useRef(null);
 
     const debounceRef = useRef(null);
@@ -590,6 +593,52 @@ const ProductSelector = ({
         fetchProducts(searchQuery, 0, warehouseId);
     }, [departmentId, brandId, sortKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    // Incoming stock on open LPOs for the item in the details pane. Loaded after the
+    // highlight settles (hovering down the list must not fire a request per row), cached
+    // per item code for this visit. A role without inventory access just sees "unavailable".
+    const previewCode = (() => {
+        const idx = hoverIdx ?? focusedIdx;
+        return idx != null && idx >= 0 ? (products[idx]?.code || null) : null;
+    })();
+
+    useEffect(() => {
+        if (!isOpen) {
+            incomingCacheRef.current = new Map();
+            setIncomingByCode({});
+        }
+    }, [isOpen]);
+
+    useEffect(() => {
+        if (!isOpen || !previewCode || incomingCacheRef.current.has(previewCode)) return undefined;
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+            incomingCacheRef.current.set(previewCode, 'loading');
+            setIncomingByCode(prev => ({ ...prev, [previewCode]: { status: 'loading', lpos: [] } }));
+            try {
+                const data = await getStockAvailability(previewCode, controller.signal);
+                if (data === null) {               // aborted: let the next highlight retry
+                    incomingCacheRef.current.delete(previewCode);
+                    return;
+                }
+                const lpos = Array.isArray(data?.incomingLpos) ? data.incomingLpos : [];
+                incomingCacheRef.current.set(previewCode, 'done');
+                setIncomingByCode(prev => ({ ...prev, [previewCode]: { status: 'ok', lpos } }));
+            } catch {
+                if (controller.signal.aborted) {
+                    incomingCacheRef.current.delete(previewCode);
+                    return;
+                }
+                incomingCacheRef.current.set(previewCode, 'done');
+                setIncomingByCode(prev => ({ ...prev, [previewCode]: { status: 'error', lpos: [] } }));
+            }
+        }, 250);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+            if (incomingCacheRef.current.get(previewCode) === 'loading') incomingCacheRef.current.delete(previewCode);
+        };
+    }, [isOpen, previewCode]);
+
     const changeViewMode = (mode) => { setViewMode(mode); writePref(VIEW_KEY, mode); };
     const changeSort = (value) => { setSortKey(value); writePref(SORT_KEY, value); };
     const clearFilters = () => { setDepartmentId(''); setBrandId(''); };
@@ -753,7 +802,9 @@ const ProductSelector = ({
         const belowMin = !isPurchase && minPrice != null && minPrice > 0 && p > 0 && p < minPrice;
         const stock = Number(selectedProduct.stock ?? 0) || 0;
         const overStock = !isPurchase && q > stock;
-        return { gross, discount, net, belowCost, belowMin, minPrice, overStock, stock };
+        const inc = selectedProduct.code ? incomingByCode[selectedProduct.code] : null;
+        const onOrder = inc?.status === 'ok' ? inc.lpos.reduce((sum, lpo) => sum + (Number(lpo.quantity) || 0), 0) : 0;
+        return { gross, discount, net, belowCost, belowMin, minPrice, overStock, stock, onOrder };
     })();
 
     const kbd = 'px-1.5 py-0.5 border border-slate-200 border-b-2 rounded bg-white text-[10px] font-sans font-semibold text-slate-600';
@@ -921,6 +972,12 @@ const ProductSelector = ({
         const unitAmounts = isPurchase ? (p.unitCosts || {}) : (p.unitPrices || {});
         const showUnitAmounts = !isPurchase || showCost;
         const packingBarcodes = Array.isArray(p.packings) ? p.packings.filter(pk => pk?.barcode) : [];
+        const incoming = p.code ? incomingByCode[p.code] : null;
+        const incomingTotal = incoming?.status === 'ok'
+            ? incoming.lpos.reduce((sum, lpo) => sum + (Number(lpo.quantity) || 0), 0)
+            : 0;
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
 
         return (
             <div className="p-4 space-y-4">
@@ -948,8 +1005,64 @@ const ProductSelector = ({
                     <div className="mt-1 flex items-baseline gap-1.5">
                         <span className="text-[22px] font-extrabold tabular-nums leading-none">{d.stock}</span>
                         <span className="text-[11px] font-semibold opacity-80">{d.unit}</span>
+                        {incomingTotal > 0 && (
+                            <span className="ml-auto text-[11px] font-bold text-indigo-700" data-testid="incoming-on-order">
+                                + {incomingTotal} on order
+                            </span>
+                        )}
                     </div>
                     <div className="mt-2 text-[11px]"><RackLocation rack={d.rack} /></div>
+                </div>
+
+                {/* Incoming — open LPOs */}
+                <div data-testid="incoming-lpos">
+                    <div className="flex items-center justify-between mb-1">
+                        <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            <Truck size={11} /> Incoming (open LPOs)
+                        </span>
+                        {incoming?.status === 'ok' && incoming.lpos.length > 0 && (
+                            <span className="text-[10px] font-semibold text-indigo-700">{incoming.lpos.length} LPO{incoming.lpos.length > 1 ? 's' : ''}</span>
+                        )}
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white">
+                        {(!incoming || incoming.status === 'loading') && (
+                            <div className="flex items-center gap-2 px-3 py-2.5 text-[11px] text-slate-400">
+                                <Loader2 size={12} className="animate-spin" /> Checking purchase orders…
+                            </div>
+                        )}
+                        {incoming?.status === 'error' && (
+                            <div className="px-3 py-2.5 text-[11px] text-slate-400">Incoming orders unavailable.</div>
+                        )}
+                        {incoming?.status === 'ok' && incoming.lpos.length === 0 && (
+                            <div className="px-3 py-2.5 text-[11px] text-slate-400">No open purchase orders for this item.</div>
+                        )}
+                        {incoming?.status === 'ok' && incoming.lpos.length > 0 && (
+                            <div className="divide-y divide-slate-100">
+                                {incoming.lpos.map((lpo, i) => {
+                                    const due = lpo.expectedDate ? new Date(`${lpo.expectedDate}T00:00:00`) : null;
+                                    const overdue = due && due < today;
+                                    return (
+                                        <div key={`${lpo.lpoNumber}-${i}`} className="px-3 py-2">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[11.5px] font-bold font-mono text-slate-700 truncate">{lpo.lpoNumber || '—'}</span>
+                                                <span className="text-[12px] font-extrabold tabular-nums text-indigo-700 whitespace-nowrap">
+                                                    +{lpo.quantity ?? 0} <span className="text-[10px] font-semibold text-slate-500">{lpo.uom || d.unit}</span>
+                                                </span>
+                                            </div>
+                                            <div className="flex items-center justify-between gap-2 text-[10.5px] text-slate-500">
+                                                <span className="truncate" title={lpo.supplierName}>{lpo.supplierName || 'Supplier not set'}</span>
+                                                <span className={`whitespace-nowrap ${overdue ? 'text-red-600 font-semibold' : ''}`}>
+                                                    {due
+                                                        ? `${overdue ? 'Overdue · ' : 'ETA '}${due.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`
+                                                        : 'No ETA'}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
                 </div>
 
                 {/* Pricing */}
@@ -1256,7 +1369,7 @@ const ProductSelector = ({
                                     )}
                                     {entryTotals.overStock && (
                                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-700 bg-orange-50 border border-orange-100 rounded px-2 py-0.5">
-                                            <AlertTriangle size={11} /> Qty exceeds stock on hand ({entryTotals.stock})
+                                            <AlertTriangle size={11} /> Qty exceeds stock on hand ({entryTotals.stock}){entryTotals.onOrder > 0 ? ` · ${entryTotals.onOrder} incoming on LPO` : ''}
                                         </span>
                                     )}
                                 </div>
