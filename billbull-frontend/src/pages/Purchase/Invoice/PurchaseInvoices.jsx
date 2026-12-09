@@ -35,7 +35,8 @@ import {
   Grid,
   CornerDownRight,
   Menu,
-  ChevronUp
+  ChevronUp,
+  Users,
 } from "lucide-react";
 import ProductSelector from "../../../components/ProductSelector";
 import SearchableDropdown from "../../../components/SearchableDropdown";
@@ -66,6 +67,7 @@ import ItemAddOnsModal from '../../../components/ItemAddOnsModal'; // BB-026
 import StockAvailabilityModal from '../../../components/StockAvailabilityModal';
 import SerialEntryModal from '../../../components/purchase/SerialEntryModal';
 import BatchLotEntryModal from '../../../components/purchase/BatchLotEntryModal';
+import VendorQuickFacts from '../../../components/purchase/VendorQuickFacts';
 import { useCompany } from '@billbull/shared/context/CompanyContext';
 import { formatDisplayDate } from '@billbull/shared/utils/dateUtils';
 import { compareDocumentValues } from '../../../utils/documentOrdering';
@@ -86,6 +88,7 @@ import ExportDropdown from '../../../components/common/ExportDropdown';
 import { exportToExcel, exportToPDF } from '@billbull/shared/utils/exportUtils';
 import { generateReportFilename } from '@billbull/shared/utils/filenameUtils';
 import CurrencyAmount from '@billbull/shared/components/CurrencyAmount';
+import PurchasePaymentModal from './PurchasePaymentModal';
 import { formatCurrencyDisplay } from '@billbull/shared/utils/countryCurrencyOptions';
 
 // ==========================================
@@ -112,10 +115,10 @@ import {
   createDraftInvoice,
   submitInvoice,
   approveInvoice,
-  recordPayment,
   getInvoices,
   getInvoiceById,
-  updateDraftInvoice
+  updateDraftInvoice,
+  deleteInvoice
 } from "../../../api/purchaseInvoiceApi";
 import { getVendors } from "../../../api/vendorsApi";
 import { getProductsList } from "@billbull/shared/api/productsApi";
@@ -445,127 +448,6 @@ const ViewInvoiceModal = ({ invoice, onClose }) => {
         <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end">
           <button onClick={onClose} className="px-4 py-2 bg-white border border-slate-300 rounded text-sm font-medium hover:bg-slate-100 text-slate-700">
             Close
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const PAYMENT_MODES = [
-  { value: 'BANK_TRANSFER', label: 'Bank Transfer', icon: '🏦' },
-  { value: 'CASH', label: 'Cash', icon: '💵' },
-  { value: 'CHEQUE', label: 'Cheque', icon: '📄' },
-  { value: 'CARD', label: 'Card', icon: '💳' },
-];
-
-const BANK_REQUIRED_MODES = ['BANK_TRANSFER', 'CHEQUE', 'CARD'];
-
-const PaymentModal = ({ invoice, onClose, onConfirm }) => {
-  const [paymentMode, setPaymentMode] = useState('BANK_TRANSFER');
-  const [bankAccount, setBankAccount] = useState('');
-  const [bankAccounts, setBankAccounts] = useState([]);
-  const [chequeDate, setChequeDate] = useState(new Date().toISOString().split('T')[0]);
-
-  useEffect(() => {
-    api.get('/api/ledger/accounts/bank-accounts')
-      .then(r => setBankAccounts(r.data || []))
-      .catch(() => setBankAccounts([]));
-  }, []);
-
-  if (!invoice) return null;
-
-  const needsBankAccount = BANK_REQUIRED_MODES.includes(paymentMode);
-  const canConfirm = !needsBankAccount || bankAccount;
-
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
-        {/* Header */}
-        <div className="px-6 py-4 flex justify-between items-center border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <div className="bg-[#FFF8E1] p-1.5 rounded-md">
-              <CreditCard className="h-4 w-4 text-[#F5C742]" />
-            </div>
-            <h3 className="font-bold text-slate-800">Make Payment - <span className="text-slate-500 font-normal text-sm">{invoice.id}</span></h3>
-          </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Body */}
-        <div className="px-6 py-5 space-y-5">
-          <p className="text-sm text-slate-500">Record vendor payment for purchase invoice</p>
-
-          {/* Outstanding amount */}
-          <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
-            <div className="flex justify-between items-center">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Outstanding Amount</span>
-              <CurrencyAmount value={invoice.outstanding} className="text-lg font-bold text-slate-800" />
-            </div>
-          </div>
-
-          {/* Payment mode selection */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">Payment Mode</label>
-            <div className="grid grid-cols-2 gap-2">
-              {PAYMENT_MODES.map(mode => (
-                <button
-                  key={mode.value}
-                  onClick={() => { setPaymentMode(mode.value); setBankAccount(''); }}
-                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg border-2 text-sm font-medium transition-all duration-150 ${paymentMode === mode.value
-                    ? 'border-[#F5C742] bg-[#FFF8E1] text-slate-800'
-                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                    }`}
-                >
-                  <span className="text-base leading-none">{mode.icon}</span>
-                  <span>{mode.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Bank Account selector — shown for Card, Cheque, Bank Transfer */}
-          {needsBankAccount && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">Bank Account</label>
-              <select
-                value={bankAccount}
-                onChange={e => setBankAccount(e.target.value)}
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#F5C742] bg-white"
-              >
-                <option value="">Select bank account...</option>
-                {bankAccounts.map(acc => (
-                  <option key={acc.id} value={acc.name}>{acc.code} — {acc.name}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {/* Cheque Date — shown only when mode is CHEQUE */}
-          {paymentMode === 'CHEQUE' && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">Cheque Date</label>
-              <input
-                type="date"
-                value={chequeDate}
-                onChange={e => setChequeDate(e.target.value)}
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#F5C742] bg-white"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-6 py-4 border-t border-slate-100 flex justify-end gap-3">
-          <button onClick={onClose} className="px-4 py-2 rounded border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors">Cancel</button>
-          <button
-            onClick={() => canConfirm && onConfirm(invoice, paymentMode, bankAccount || null, paymentMode === 'CHEQUE' ? chequeDate : null)}
-            disabled={!canConfirm}
-            className={`px-4 py-2 rounded text-sm font-bold shadow-sm flex items-center gap-2 transition-colors ${canConfirm ? 'bg-[#F5C742] text-slate-900 hover:bg-[#E5B732]' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}`}
-          >
-            <Check className="h-4 w-4" /> Record Payment
           </button>
         </div>
       </div>
@@ -1233,9 +1115,12 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
         const whData = await getWarehouses();
         setWarehouseList(whData);
 
-        // Load Approved LPOs
-        const lpoData = await getLpos("APPROVED");
-        setLpoList(lpoData);
+        // Load approved LPOs, including those already sent to the vendor (still unreceived).
+        const [approvedLpos, sentLpos] = await Promise.all([
+          getLpos("APPROVED"),
+          getLpos("SENT_TO_VENDOR").catch(() => []),
+        ]);
+        setLpoList([...(approvedLpos || []), ...(sentLpos || [])]);
 
         // Load Vendors
         const vData = await getVendors();
@@ -2059,141 +1944,224 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
         </div>
       )}
 
-      {/* Invoice Details — single inline row (Status · Doc No/Date · Type · Vendor Invoice No ·
-          Invoice Date · Due Date), matching the Quotation editor's details bar. */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-white rounded-lg border border-slate-200 p-4">
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-slate-500 shrink-0">Status</label>
-          <span className="inline-flex items-center px-2 py-1 rounded bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200">
-            {formData.status}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-slate-500 shrink-0">Document No / Internal Invoice No</label>
-          <input type="text" value={formData.id} readOnly className="w-36 text-sm p-1.5 bg-slate-50 border border-slate-200 rounded text-center text-slate-700 font-mono" />
-        </div>
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-slate-500 shrink-0">Document Date</label>
-          <input type="date" value={formData.date} disabled={isInvoiceLocked} onChange={(e) => setFormData({ ...formData, date: e.target.value })} className="w-36 text-sm p-1.5 border border-slate-200 rounded text-slate-700 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed" />
-        </div>
-        <div className="flex items-center gap-2 relative">
-          <label className="text-xs font-semibold text-slate-500 shrink-0">Invoice Type</label>
-          <select
-            value={invoiceType}
-            disabled={isInvoiceLocked}
-            onChange={(e) => {
-              const type = e.target.value;
-              setInvoiceType(type);
+      {/* Vendor (1/3) + Invoice Information (2/3) in one card, matching the LPO and GRN editors. */}
+      <div className="bg-white border border-slate-200 rounded-lg shadow-sm">
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
+          {/* Vendor */}
+          <div className="p-4 space-y-3">
+            {(() => {
+              const vendorLocked = isFormLocked && !!formData.vendorId;
+              return (
+                <>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Users className="h-4 w-4 text-slate-400" />
+                      <h3 className="font-semibold text-sm text-slate-700">Vendor</h3>
+                    </div>
+                    {formData.vendor && !vendorLocked && !isInvoiceLocked && (
+                      <button
+                        type="button"
+                        onClick={() => setIsVendorSearchOpen(true)}
+                        className="text-xs font-medium text-slate-500 hover:text-slate-800 flex items-center gap-1"
+                      >
+                        <Search className="h-3 w-3" /> Change
+                      </button>
+                    )}
+                  </div>
+                  {formData.vendor ? (
+                    <div className="bg-slate-50 border border-slate-200 rounded-md p-3">
+                      <div className="font-bold text-slate-800 text-sm truncate" title={formData.vendor}>{formData.vendor}</div>
+                      <VendorQuickFacts
+                        vendor={findVendorRecord(vendorList, formData.vendorId, formData.vendor)}
+                        include={['code', 'terms', 'currency', 'phone', 'trn']}
+                        className="mt-2 pt-2 border-t border-slate-200"
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => !vendorLocked && !isInvoiceLocked && setIsVendorSearchOpen(true)}
+                      disabled={vendorLocked || isInvoiceLocked}
+                      className="w-full h-9 flex items-center justify-between px-3 border border-slate-200 rounded-md text-sm bg-white hover:bg-slate-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <span className="text-slate-400">Select Vendor...</span>
+                      <Search className="h-4 w-4 text-slate-400" />
+                    </button>
+                  )}
+                </>
+              );
+            })()}
 
-              // reset everything
-              setSelectedLpo("");
-              setSelectedLpoId(null);
-              setSelectedGrn("");
-              setSelectedGrnNo("");
-              setLandedCostItems([]);
-
-              setFormData(prev => ({
-                ...prev,
-                vendor: "",
-                vendorId: "",
-                warehouse: "",
-                warehouseId: null,
-                zoneId: null,
-                locatorId: null,
-                binId: null,
-                items: [],
-                grnSubTotal: 0,
-                grnTaxTotal: 0,
-                grnGrandTotal: 0
-              }));
-            }}
-            className="w-40 text-sm p-1.5 border border-slate-200 rounded text-slate-700 bg-white focus:outline-none focus:border-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed"
-          >
-            {/* Use Enum for Options */}
-            <option value={SOURCE.DIRECT}>Direct Invoice</option>
-            <option value={SOURCE.LPO}>Against LPO</option>
-            <option value={SOURCE.GRN}>Against GRN</option>
-          </select>
-        </div>
-
-        {invoiceType === SOURCE.LPO && (
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-semibold text-slate-500 shrink-0">LPO No</label>
-            <SearchableDropdown
-              options={lpoList.map(lpo => ({
-                value: lpo.lpoNumber || lpo.id,
-                label: `${lpo.lpoNumber || lpo.id} - ${lpo.vendorName}`
-              }))}
-              value={selectedLpo}
-              onChange={(val) => handleLpoSelect(val)}
-              placeholder="Select LPO..."
-              disabled={isInvoiceLocked}
-              className="w-48"
+            <VendorSelector
+              isOpen={isVendorSearchOpen}
+              onClose={() => setIsVendorSearchOpen(false)}
+              onSelect={(v) => setFormData(prev => ({ ...prev, vendor: v?.name || '', vendorId: v?.id || '' }))}
+              vendors={vendorList}
+              selectedCode={''}
             />
           </div>
-        )}
 
-        {invoiceType === SOURCE.GRN && (
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-semibold text-slate-500 shrink-0">GRN No</label>
-            <SearchableDropdown
-              options={grnList.map(grn => ({
-                value: grn.id,
-                label: `${grn.idDisplay || grn.grnNo} - ${grn.vendorName || grn.vendor || "Vendor"}`
-              }))}
-              value={selectedGrn}
-              onChange={(val) => handleGrnSelect(val)}
-              placeholder="Select GRN..."
-              disabled={isInvoiceLocked}
-              className="w-48"
-            />
+          {/* Invoice Information */}
+          <div className="p-4 space-y-3 lg:col-span-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileText className="h-4 w-4 text-slate-400" />
+                <h3 className="font-semibold text-sm text-slate-700">Invoice Information</h3>
+              </div>
+              <span className="inline-flex items-center px-2 py-1 rounded bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200">
+                {formData.status}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3">
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Document No</label>
+                <input type="text" value={formData.id || ''} readOnly placeholder="Auto-generated" title="Internal invoice number" className="w-full h-9 text-sm bg-slate-50 border border-slate-200 rounded-md px-2 text-slate-500 font-mono" />
+              </div>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Document Date</label>
+                <input type="date" value={formData.date} disabled={isInvoiceLocked} onChange={(e) => setFormData(prev => ({ ...prev, date: e.target.value }))} className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed" />
+              </div>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Invoice Type</label>
+                <select
+                  value={invoiceType}
+                  disabled={isInvoiceLocked}
+                  onChange={(e) => {
+                    const type = e.target.value;
+                    setInvoiceType(type);
+
+                    // reset everything
+                    setSelectedLpo("");
+                    setSelectedLpoId(null);
+                    setSelectedGrn("");
+                    setSelectedGrnNo("");
+                    setLandedCostItems([]);
+
+                    setFormData(prev => ({
+                      ...prev,
+                      vendor: "",
+                      vendorId: "",
+                      warehouse: "",
+                      warehouseId: null,
+                      zoneId: null,
+                      locatorId: null,
+                      binId: null,
+                      items: [],
+                      grnSubTotal: 0,
+                      grnTaxTotal: 0,
+                      grnGrandTotal: 0
+                    }));
+                  }}
+                  className="w-full h-9 text-sm px-2 border border-slate-200 rounded-md text-slate-700 bg-white focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed"
+                >
+                  <option value={SOURCE.DIRECT}>Direct Invoice</option>
+                  <option value={SOURCE.LPO}>Against LPO</option>
+                  <option value={SOURCE.GRN}>Against GRN</option>
+                </select>
+              </div>
+
+              {invoiceType === SOURCE.LPO && (
+                <div className="min-w-0">
+                  <label className="block text-xs font-medium text-slate-500 mb-1">LPO No</label>
+                  <SearchableDropdown
+                    options={lpoList.map(lpo => ({
+                      value: lpo.lpoNumber || lpo.id,
+                      label: `${lpo.lpoNumber || lpo.id} - ${lpo.vendorName}`
+                    }))}
+                    value={selectedLpo}
+                    onChange={(val) => handleLpoSelect(val)}
+                    placeholder="Select LPO..."
+                    disabled={isInvoiceLocked}
+                    className="w-full"
+                  />
+                </div>
+              )}
+
+              {invoiceType === SOURCE.GRN && (
+                <div className="min-w-0">
+                  <label className="block text-xs font-medium text-slate-500 mb-1">GRN No</label>
+                  <SearchableDropdown
+                    options={grnList.map(grn => ({
+                      value: grn.id,
+                      label: `${grn.idDisplay || grn.grnNo} - ${grn.vendorName || grn.vendor || "Vendor"}`
+                    }))}
+                    value={selectedGrn}
+                    onChange={(val) => handleGrnSelect(val)}
+                    placeholder="Select GRN..."
+                    disabled={isInvoiceLocked}
+                    className="w-full"
+                  />
+                </div>
+              )}
+
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  Vendor Invoice No <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Vendor's invoice #"
+                  value={formData.vendorInvoiceNo}
+                  readOnly={isInvoiceLocked}
+                  onChange={(e) => setFormData(prev => ({ ...prev, vendorInvoiceNo: e.target.value }))}
+                  className={`w-full h-9 text-sm px-2 border rounded-md text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] read-only:bg-slate-50 ${!String(formData.vendorInvoiceNo || '').trim() && !isInvoiceLocked
+                    ? "border-red-300 bg-red-50"
+                    : "border-slate-200"
+                    }`}
+                />
+                {!String(formData.vendorInvoiceNo || '').trim() && !isInvoiceLocked && (
+                  <p className="text-[11px] text-red-500 mt-0.5">Required</p>
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Invoice Date</label>
+                <input
+                  type="date"
+                  value={formData.vendorInvoiceDate}
+                  disabled={isInvoiceLocked}
+                  onChange={(e) => setFormData(prev => ({ ...prev, vendorInvoiceDate: e.target.value }))}
+                  className="w-full h-9 text-sm px-2 border border-slate-200 rounded-md text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Due Date</label>
+                <input
+                  type="date"
+                  value={formData.dueDate}
+                  disabled={isInvoiceLocked}
+                  onChange={(e) => setFormData(prev => ({ ...prev, dueDate: e.target.value }))}
+                  className="w-full h-9 text-sm px-2 border border-slate-200 rounded-md text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed"
+                />
+              </div>
+
+              <div className={`col-span-2 min-w-0 ${invoiceType === SOURCE.DIRECT ? '' : 'md:col-span-4'}`}>
+                <label className="text-xs font-medium mb-1 flex items-center gap-1 min-w-0">
+                  <span className={locationError ? 'text-red-600' : 'text-slate-500'}>Delivery Location</span>
+                  {locationError && <span className="text-red-500">*</span>}
+                  {!formData.binId && !locationError && receivingLocationHint(locationMode, { postsStock: invoicePostsStock }) && (
+                    <span className="text-slate-400 font-normal truncate">{receivingLocationHint(locationMode, { postsStock: invoicePostsStock })}</span>
+                  )}
+                </label>
+                <LocationSelector
+                  value={{
+                    warehouseId: formData.warehouseId,
+                    warehouseName: formData.warehouse,
+                    zoneId: formData.zoneId,
+                    locatorId: formData.locatorId,
+                    binId: formData.binId
+                  }}
+                  onChange={handleLocationChange}
+                  disabled={isFormLocked}
+                  className="w-full"
+                  error={locationError}
+                />
+              </div>
+            </div>
           </div>
-        )}
-
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-slate-500 shrink-0">
-            Vendor Invoice No <span className="text-red-500">*</span>
-          </label>
-          <div>
-            <input
-              type="text"
-              placeholder="Vendor's invoice #"
-              value={formData.vendorInvoiceNo}
-              readOnly={isInvoiceLocked}
-              onChange={(e) => setFormData({ ...formData, vendorInvoiceNo: e.target.value })}
-              className={`w-36 text-sm p-1.5 border rounded text-slate-700 focus:outline-none focus:border-[#F5C742] read-only:bg-slate-50 ${!String(formData.vendorInvoiceNo || '').trim() && !isInvoiceLocked
-                ? "border-red-300 bg-red-50"
-                : "border-slate-200"
-                }`}
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-slate-500 shrink-0">Invoice Date</label>
-          <input
-            type="date"
-            value={formData.vendorInvoiceDate}
-            disabled={isInvoiceLocked}
-            onChange={(e) => setFormData({ ...formData, vendorInvoiceDate: e.target.value })}
-            className="w-36 text-sm p-1.5 border border-slate-200 rounded text-slate-700 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed"
-          />
-        </div>
-
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-slate-500 shrink-0">Due Date</label>
-          <input
-            type="date"
-            value={formData.dueDate}
-            disabled={isInvoiceLocked}
-            onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
-            className="w-36 text-sm p-1.5 border border-slate-200 rounded text-slate-700 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed"
-          />
         </div>
       </div>
-      {!String(formData.vendorInvoiceNo || '').trim() && !isInvoiceLocked && (
-        <p className="text-[11px] text-red-500 -mt-2 px-1">Vendor invoice number is required</p>
-      )}
 
       {/* DIRECT INVOICE MANUAL ENTRY NOTICE */}
       {invoiceType === SOURCE.DIRECT && (
@@ -2212,81 +2180,9 @@ const CreateEditView = ({ onSaveDraft, onSubmitApproval, onPostDirectly, onCreat
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-6 flex-1">
 
         {/* ======================= MAIN COLUMN =======================
-            Vendor + Warehouse card, then Purchase Invoice Items, then Landed Costs —
+            Purchase Invoice Items, then Landed Costs —
             stacked full-width, with the summary rail alongside. */}
         <div className="xl:col-span-3 space-y-4">
-
-        {/* --- Vendor + Warehouse — unified panel, side-by-side --- */}
-        <div className="bg-white rounded-lg border border-slate-200 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-100">
-          <div className="p-4">
-            <div className="flex items-center gap-2 mb-3">
-              <FileText className="h-4 w-4 text-slate-400" />
-              <h3 className="font-semibold text-sm text-slate-700">Vendor</h3>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-slate-500 mb-1 block">Vendor Name</label>
-              {formData.vendor ? (
-                <div className={`bg-slate-50 border border-slate-200 rounded-md p-4 relative group ${(isFormLocked && !!formData.vendorId) ? 'opacity-70 pointer-events-none' : ''}`}>
-                  <button
-                    onClick={() => !(isFormLocked && !!formData.vendorId) && setIsVendorSearchOpen(true)}
-                    disabled={isFormLocked && !!formData.vendorId}
-                    className="absolute top-2 right-2 p-1.5 opacity-0 group-hover:opacity-100 hover:bg-slate-200 rounded-md transition-all text-slate-500"
-                    title="Change Vendor"
-                  >
-                    <Search className="h-4 w-4" />
-                  </button>
-                  <div className="font-bold text-slate-800 text-sm mb-1">{formData.vendor}</div>
-                </div>
-              ) : (
-                <button
-                  onClick={() => !(isFormLocked && !!formData.vendorId) && setIsVendorSearchOpen(true)}
-                  disabled={isFormLocked && !!formData.vendorId}
-                  className={`w-full flex items-center justify-between px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white hover:bg-slate-50 transition-colors ${(isFormLocked && !!formData.vendorId) ? 'opacity-50 pointer-events-none' : ''}`}
-                >
-                  <span className="text-slate-400">Select Vendor...</span>
-                  <Search className="h-4 w-4 text-slate-400" />
-                </button>
-              )}
-
-              <VendorSelector
-                isOpen={isVendorSearchOpen}
-                onClose={() => setIsVendorSearchOpen(false)}
-                onSelect={(v) => setFormData({ ...formData, vendor: v?.name || '', vendorId: v?.id || '' })}
-                vendors={vendorList}
-                selectedCode={''}
-              />
-            </div>
-          </div>
-
-          <div className="p-4">
-            <div className="flex items-center gap-2 mb-3">
-              <LayoutDashboard className="h-4 w-4 text-slate-400" />
-              <h3 className="font-semibold text-sm text-slate-700">Warehouse</h3>
-            </div>
-            <div>
-              <label className="text-[10px] mb-1 flex items-center gap-1">
-                <span className={locationError ? 'text-red-600' : 'text-slate-500'}>Delivery Location</span>
-                {locationError && <span className="text-red-500">*</span>}
-                {!formData.binId && !locationError && receivingLocationHint(locationMode, { postsStock: invoicePostsStock }) && (
-                  <span className="text-slate-400 font-normal">{receivingLocationHint(locationMode, { postsStock: invoicePostsStock })}</span>
-                )}
-              </label>
-              <LocationSelector
-                value={{
-                  warehouseId: formData.warehouseId,
-                  warehouseName: formData.warehouse,
-                  zoneId: formData.zoneId,
-                  locatorId: formData.locatorId,
-                  binId: formData.binId
-                }}
-                onChange={handleLocationChange}
-                disabled={isFormLocked}
-                className="w-full"
-                error={locationError}
-              />
-            </div>
-          </div>
-        </div>
 
         {/* --- Purchase Invoice Items & Landed Cost --- */}
         <div className="bg-white border border-slate-200 rounded-lg shadow-sm flex flex-col">
@@ -3136,6 +3032,16 @@ const PurchaseInvoices = () => {
   const [activeNavTab, setActiveNavTab] = useState("list");
   // Transaction Preview (read-only) — selected invoice backend id.
   const [previewInvoiceDbId, setPreviewInvoiceDbId] = useState(null);
+  // Bumped when this page changes the previewed invoice (e.g. a payment) so the preview refetches.
+  const [previewRefreshKey, setPreviewRefreshKey] = useState(0);
+  // Vendor records for the preview's Vendor Information card (phone/email/TRN), loaded on first preview.
+  const [previewVendors, setPreviewVendors] = useState([]);
+  const previewVendorsLoaded = useRef(false);
+  useEffect(() => {
+    if (activeNavTab !== 'preview' || previewVendorsLoaded.current) return;
+    previewVendorsLoaded.current = true;
+    getVendors().then((data) => setPreviewVendors(Array.isArray(data) ? data : [])).catch(() => {});
+  }, [activeNavTab]);
   const [editInvoice, setEditInvoice] = useState(null);
   const [editorMode, setEditorMode] = useState("edit");
   const pendingDraftRef = useRef(null);
@@ -3227,7 +3133,9 @@ const PurchaseInvoices = () => {
 
   // --- ACTIONS (API CONNECTED) ---
 
-  const handleSaveDraft = async (payload) => {
+  // stayInEditor: Submit for Approval saves first and then moves on itself, so it must not
+  // bounce through the list or pop a "saved as Draft" alert for an invoice being submitted.
+  const handleSaveDraft = async (payload, { stayInEditor = false } = {}) => {
     try {
       const res = payload?.dbId
         ? await updateDraftInvoice(payload.dbId, payload)
@@ -3235,6 +3143,7 @@ const PurchaseInvoices = () => {
 
       // 🔑 CAPTURE DB ID
       const createdId = res.data.id;
+      if (stayInEditor) return createdId;
       await loadInvoices();
       setActiveNavTab("list");
       alert("Invoice saved as Draft.");
@@ -3250,11 +3159,20 @@ const PurchaseInvoices = () => {
     // Bin rules are checked in CreateEditView (receivingLocationError): only the warehouse's
     // location control decides whether a bin is required, so there is no bin guard here.
     try {
-      const invoiceId = await handleSaveDraft(payload);
+      const invoiceId = await handleSaveDraft(payload, { stayInEditor: true });
       if (!invoiceId) return;
-      await submitInvoice(invoiceId);
+      try {
+        await submitInvoice(invoiceId);
+      } catch (submitErr) {
+        // The draft is saved; leave the editor so a retry can't create a second invoice.
+        await loadInvoices();
+        setActiveNavTab("list");
+        throw submitErr;
+      }
       await loadInvoices();
-      setActiveNavTab("approval");
+      toast.success("Invoice submitted for approval.");
+      // Show the submitted invoice in the read-only Transaction Preview
+      openInvoicePreview({ dbId: invoiceId });
     } catch (err) {
       console.error(err);
       const msg = err.response?.data?.message || "Failed to submit for approval.";
@@ -3264,7 +3182,7 @@ const PurchaseInvoices = () => {
 
   const handleApprove = async (dbId) => {
     try {
-      await approveInvoice(dbId, "accounts_user");
+      await approveInvoice(dbId);
       await loadInvoices();
       setActiveNavTab("list");
       alert(`Invoice Approved and Posted.`);
@@ -3430,17 +3348,11 @@ const PurchaseInvoices = () => {
     );
   };
 
-  const handleConfirmPayment = async (invoice, paymentMode, bankAccount, chequeDate) => {
-    try {
-      await recordPayment(invoice.dbId, invoice.outstanding, paymentMode, bankAccount, chequeDate);
-      await loadInvoices();
-      setPaymentInvoice(null);
-      toast.success("Payment recorded successfully.");
-    } catch (err) {
-      console.error(err);
-      const msg = err?.response?.data?.message || err?.message || "Unknown error";
-      toast.error(`Failed to record payment: ${msg}`);
-    }
+  // The modal posts each payment line itself; refresh list + preview after.
+  const handlePaymentRecorded = () => {
+    loadInvoices().catch(() => {});
+    setPreviewRefreshKey((k) => k + 1);
+    toast.success("Vendor payment recorded.");
   };
 
   const handleOpenSchedule = (invoice) => {
@@ -3454,10 +3366,14 @@ const PurchaseInvoices = () => {
 
   const handleDeleteDraft = async (id) => {
     if (window.confirm("Are you sure you want to delete this draft invoice?")) {
-      // API call to delete (assuming delete API exists or just local remove for now if generic API)
-      // For now we'll just alert as delete logic might need specific endpoint
-      alert("Delete functionality to be connected to API");
-      // In real scenario: await deleteInvoice(id); await loadInvoices();
+      try {
+        await deleteInvoice(id);
+        await loadInvoices();
+        toast.success("Draft invoice deleted.");
+      } catch (err) {
+        console.error(err);
+        toast.error(err?.response?.data?.message || "Failed to delete draft invoice.");
+      }
     }
   };
 
@@ -3520,13 +3436,18 @@ const PurchaseInvoices = () => {
           listLoading={isLoading}
           searchTerm={searchQuery}
           onSearchChange={setSearchQuery}
-          vendorsList={[]}
+          vendorsList={previewVendors}
           invoiceCurrency={company?.currency || 'AED'}
           isPrinting={false}
+          refreshKey={previewRefreshKey}
           onBack={() => setActiveNavTab('list')}
-          onEdit={(raw) => handleView(mapInvoiceFromApi(raw))}
+          onEdit={(raw) => handleEditDraft(mapInvoiceFromApi(raw))}
           onPrint={(raw) => handlePrint(mapInvoiceFromApi(raw))}
+          onDownload={(raw) => handleDownload(mapInvoiceFromApi(raw))}
           onRecordPayment={(raw) => handleOpenPayment(mapInvoiceFromApi(raw))}
+          onOpenGrn={(grnId) => navigate('/purchases/grn', { state: { grnId } })}
+          onOpenLpo={(lpoNumber) => navigate('/purchases/lpo', { state: { lpoNumber } })}
+          onChanged={loadInvoices}
         />;
       case "editor":
         return <CreateEditView
@@ -3586,7 +3507,13 @@ const PurchaseInvoices = () => {
   return (
     <div className="min-h-full bg-[#F7F7FA] font-sans text-slate-900 flex flex-col">
       {/* Modals */}
-      <PaymentModal invoice={paymentInvoice} onClose={() => setPaymentInvoice(null)} onConfirm={handleConfirmPayment} />
+      {paymentInvoice && (
+        <PurchasePaymentModal
+          invoice={paymentInvoice}
+          onClose={() => setPaymentInvoice(null)}
+          onRecorded={handlePaymentRecorded}
+        />
+      )}
       <SchedulePaymentModal invoice={scheduleInvoice} onClose={() => setScheduleInvoice(null)} onConfirm={handleConfirmSchedule} />
 
       {/* Header */}

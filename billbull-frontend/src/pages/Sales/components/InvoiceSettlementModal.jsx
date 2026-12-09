@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { X, Plus, Printer, Download, Mail, MessageCircle, CheckCircle2, Banknote, AlertCircle } from 'lucide-react';
+import { X, Plus, Printer, Download, Mail, MessageCircle, CheckCircle2, Banknote, AlertCircle, Loader2 } from 'lucide-react';
 import { formatCurrencyDisplay } from '@billbull/shared/utils/countryCurrencyOptions';
 import { getNextSalesPaymentNumber } from '@billbull/shared/api/salesPaymentApi';
 
@@ -55,7 +55,7 @@ const InvoiceSettlementModal = ({
     const [recorded, setRecorded] = useState([]);
     // Snapshot alreadyPaid at confirm time so parent re-fetch doesn't corrupt done-phase cards
     const [snapshotAlreadyPaid, setSnapshotAlreadyPaid] = useState(null);
-    const [nextVoucherNo, setNextVoucherNo] = useState('—');
+    const [nextVoucherNo, setNextVoucherNo] = useState(null); // null = still loading
     // Pre-selected from the invoice's pay mode when one was chosen in the
     // preview; otherwise the user must explicitly choose one.
     const [quickMode, setQuickMode] = useState(presetMode);
@@ -221,7 +221,10 @@ const InvoiceSettlementModal = ({
                             {/* Voucher number preview banner */}
                             <div className="flex justify-between items-center px-4 py-3 rounded-lg bg-[#FFF8E7] border border-[#FDE6A9]">
                                 <span className="text-xs font-medium text-slate-600">
-                                    Sales Payment No: <span className="font-bold text-slate-800 tracking-wide ml-1">{nextVoucherNo}</span>
+                                    Sales Payment No:{' '}
+                                    {nextVoucherNo == null
+                                        ? <span className="inline-block align-middle ml-1 h-3.5 w-24 rounded bg-[#FDE6A9] animate-pulse" aria-label="Loading payment number" />
+                                        : <span className="font-bold text-slate-800 tracking-wide ml-1">{nextVoucherNo || '—'}</span>}
                                 </span>
                                 <span className="text-xs text-slate-500">{new Date().toLocaleDateString('en-GB').replace(/\//g, '/')}</span>
                             </div>
@@ -466,7 +469,7 @@ const InvoiceSettlementModal = ({
                                         : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                                 } disabled:opacity-70`}
                             >
-                                <CheckCircle2 size={16} /> {isSaving ? 'Saving…' : isPureCreditSettlement ? 'Confirm Credit Settlement' : 'Confirm & Finalize Settlement'}
+                                {isSaving ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />} {isSaving ? 'Recording payment…' : isPureCreditSettlement ? 'Confirm Credit Settlement' : 'Confirm & Finalize Settlement'}
                             </button>
                         </div>
                     ) : (

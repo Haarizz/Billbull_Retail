@@ -23,7 +23,8 @@ const PURCHASE_DEFAULTS = [
     { documentType: 'LPO', label: 'Local Purchase Order', autoNumberingEnabled: true, prefix: 'LPO', nextNumber: 1 },
     { documentType: 'GRN', label: 'Goods Receipt Note', autoNumberingEnabled: true, prefix: 'GRN', nextNumber: 1 },
     { documentType: 'PURCHASE_INVOICE', label: 'Purchase Invoice', autoNumberingEnabled: true, prefix: 'PINV', nextNumber: 1 },
-    { documentType: 'PAYMENT_VOUCHER', label: 'Payment Voucher', autoNumberingEnabled: true, prefix: 'PV', nextNumber: 1 }
+    { documentType: 'PAYMENT_VOUCHER', label: 'Payment Voucher', autoNumberingEnabled: true, prefix: 'PV', nextNumber: 1 },
+    { documentType: 'GRV', label: 'Goods Return Voucher', autoNumberingEnabled: true, prefix: 'GRV', nextNumber: 1 }
 ];
 
 const buildPreview = (setting) => {

@@ -4,7 +4,8 @@ public enum PurchaseDocumentType {
     LPO("Local Purchase Order", "LPO"),
     GRN("Goods Receipt Note", "GRN"),
     PURCHASE_INVOICE("Purchase Invoice", "PINV"),
-    PAYMENT_VOUCHER("Payment Voucher", "PV");
+    PAYMENT_VOUCHER("Payment Voucher", "PV"),
+    GRV("Goods Return Voucher", "GRV");
 
     private final String label;
     private final String defaultPrefix;

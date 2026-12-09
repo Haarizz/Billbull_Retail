@@ -34,7 +34,8 @@ import {
     History,
     Zap,
     Receipt,
-    Download
+    Download,
+    Loader2
 } from 'lucide-react';
 
 // ✅ DYNAMIC UI COMPONENTS
@@ -60,6 +61,7 @@ import {
     sendSalesInvoiceEmail
 } from '@billbull/shared/api/salesInvoiceApi';
 import { getSalesSettings } from '@billbull/shared/api/salesSettingsApi';
+import { salesCostDisplay } from '@billbull/shared/utils/costCode';
 import { getSalesPaymentsByInvoice } from '@billbull/shared/api/salesPaymentApi';
 import { receiptVoucherApi } from '@billbull/shared/api/receiptVoucherApi';
 import { getStockAvailability } from '@billbull/shared/api/stockAvailabilityApi';
@@ -91,6 +93,7 @@ import DateFilter from '../../components/common/DateFilter';
 import KpiCards from '../../components/common/KpiCards';
 import { exportToExcel, exportToPDF } from '@billbull/shared/utils/exportUtils';
 import CurrencyAmount, { CurrencySymbol } from '@billbull/shared/components/CurrencyAmount';
+import CostValue from '@billbull/shared/components/CostValue';
 import { formatCurrencyDisplay } from '@billbull/shared/utils/countryCurrencyOptions';
 import { useWhatsAppDocumentSend } from '../../components/whatsapp/useWhatsAppDocumentSend';
 import { isAutoNumberingEnabled } from '../../utils/salesNumbering';
@@ -614,6 +617,9 @@ const SalesInvoice = () => {
     const [previewMode, setPreviewMode] = useState(null);
     const [settlementInvoice, setSettlementInvoice] = useState(null);
     const [isSettlementSaving, setIsSettlementSaving] = useState(false);
+    // Step text for the blocking overlay shown while a confirm is saving
+    // (null = no overlay). The settlement modal replaces it once saved.
+    const [confirmProgress, setConfirmProgress] = useState(null);
 
     // QA-038: Receipts modal — shows the history of all receipts (sales
     // payments + financials receipt vouchers) tied to a given sales invoice,
@@ -668,7 +674,7 @@ const SalesInvoice = () => {
 
     // ✅ GLOBAL SHORTCUTS
     const normalizedInvoiceStatus = String(status || '').toUpperCase();
-    const isReadOnlyInvoice = Boolean(invoiceId) && !['', 'DRAFT', 'CANCELLED'].includes(normalizedInvoiceStatus);
+    const isReadOnlyInvoice = Boolean(invoiceId) && !['', 'DRAFT'].includes(normalizedInvoiceStatus); // cancelled is final too
 
     useShortcuts({
         'ctrl+p': (e) => {
@@ -2215,7 +2221,7 @@ const SalesInvoice = () => {
     // when the preview's primary button is pressed.
     const openPreview = (mode = 'Draft') => {
         if (isReadOnlyInvoice) {
-            alert("This invoice is view-only because it has already been completed.");
+            alert(normalizedInvoiceStatus === "CANCELLED" ? "This invoice is cancelled and cannot be changed." : "This invoice is view-only because it has already been completed.");
             return;
         }
         if (!selectedCustomer) { alert("Please select a customer"); return; }
@@ -2250,7 +2256,16 @@ const SalesInvoice = () => {
     const handlePreviewConfirm = async () => {
         const mode = previewMode || 'Draft';
         setPreviewMode(null);
-        await handleSave(mode);
+        if (mode !== 'Confirmed') {
+            await handleSave(mode);
+            return;
+        }
+        setConfirmProgress('Validating invoice…');
+        try {
+            await handleSave(mode);
+        } finally {
+            setConfirmProgress(null);
+        }
     };
 
     const handleSave = async (newStatus = 'Draft') => {
@@ -2392,6 +2407,7 @@ const SalesInvoice = () => {
         // Stock check enforcement (skip for Draft saves)
         const isSourceLinkedInvoice = Boolean((linkedSO || '').trim() || (linkedDN || '').trim());
         if (newStatus !== 'Draft' && activeSettings?.stockCheckRequired && !isSourceLinkedInvoice) {
+            setConfirmProgress(p => (p ? 'Checking stock availability…' : p));
             const stockIssues = [];
             for (const item of items) {
                 if (!item.code) continue;
@@ -2426,12 +2442,25 @@ const SalesInvoice = () => {
         }
 
         try {
+            setConfirmProgress(p => (p ? 'Saving and posting invoice…' : p));
             const savedInvoice = await saveSalesInvoice(payload);
             setInvoiceId(savedInvoice.id);
             setInvoiceNo(savedInvoice.invoiceNumber || invoiceNo);
             setStatus(savedInvoice.status);
             if (Array.isArray(savedInvoice.items)) {
                 setItems(savedInvoice.items.map((i, index) => calculateRow(mapServerInvoiceItem(i, Date.now() + index))));
+            }
+
+            if (newStatus === 'Confirmed') {
+                // Invoice confirmed — open AR settlement straight away. The
+                // picking-note check (scans every picking note) and the list
+                // refresh only update banners/the list, so they run behind
+                // the modal instead of delaying it by several seconds.
+                setSettlementInvoice(savedInvoice);
+                verifyPickingNoteAfterSave(savedInvoice).catch(() => {});
+                fetchInvoices().catch(() => {});
+                fetchInvoiceStats();
+                return;
             }
 
             if (newStatus !== 'Draft') await verifyPickingNoteAfterSave(savedInvoice);
@@ -2443,9 +2472,6 @@ const SalesInvoice = () => {
             if (newStatus === 'Draft' && salesType === 'DIRECT_SALE' && hasBatchLines) {
                 setActiveTab('create');
                 setBatchGuideStep('need-batches');
-            } else if (newStatus === 'Confirmed') {
-                // Invoice confirmed — offer AR settlement before returning to the list.
-                setSettlementInvoice(savedInvoice);
             } else {
                 setActiveTab('list');
             }
@@ -3533,6 +3559,7 @@ const SalesInvoice = () => {
                 actionLabel="Add to Invoice"
                 mode="sales"
                 salesItemPricePolicy={salesSettings?.salesItemPricePolicy}
+                costDisplay={salesCostDisplay(salesSettings)}
             />
 
             {/* ✅ STOCK AVAILABILITY MODAL */}
@@ -4024,6 +4051,7 @@ const SalesInvoice = () => {
                             onWhatsApp={(inv) => handleWhatsAppClick(inv)}
                             onRecordPayment={(inv) => setSettlementInvoice(inv)}
                             onPrintVoucher={(receipt, inv) => handlePrintReceipt(receipt, inv)}
+                            onChanged={() => fetchInvoices()}
                         />
                     )}
 
@@ -4609,6 +4637,13 @@ const SalesInvoice = () => {
                                                                             placeholder="0.00"
                                                                         />
                                                                         <PriceSourceTag line={item} />
+                                                                        {/* Cost Code: the line cost in the shop's letter code, so the
+                                                                            seller can price against it with the customer watching. */}
+                                                                        {salesCostDisplay(salesSettings).mode === 'COST_CODE' && Number(item.cost) > 0 && !isBlankInvoiceRow(item) && (
+                                                                            <div className="mt-0.5 text-[9px] text-slate-400" data-testid="invoice-line-cost-code">
+                                                                                C: <CostValue value={item.cost} display={salesCostDisplay(salesSettings)} className="text-slate-500" />
+                                                                            </div>
+                                                                        )}
 
                                                                     </td>
 
@@ -5360,6 +5395,26 @@ const SalesInvoice = () => {
                     }}
                     onWhatsApp={() => handleWhatsAppClick()}
                 />
+            )}
+
+            {/* Blocking progress while a confirm saves, before settlement opens */}
+            {confirmProgress && !settlementInvoice && (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-[1px] p-4" role="status" aria-live="polite">
+                    <div className="bg-white w-[380px] max-w-[92vw] rounded-xl shadow-2xl px-6 py-6 flex flex-col items-center text-center animate-in zoom-in-95 duration-200">
+                        <div className="relative w-14 h-14 mb-4">
+                            <div className="absolute inset-0 rounded-full border-4 border-[#FDE6A9]" />
+                            <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[#F5C742] animate-spin" />
+                            <div className="absolute inset-0 flex items-center justify-center">
+                                <Receipt size={20} className="text-slate-700" />
+                            </div>
+                        </div>
+                        <p className="text-base font-bold text-slate-800">Confirming invoice</p>
+                        <p className="mt-1 text-sm text-slate-500 flex items-center gap-1.5">
+                            <Loader2 size={14} className="animate-spin" /> {confirmProgress}
+                        </p>
+                        <p className="mt-3 text-[11px] text-slate-400">Payment settlement opens as soon as this finishes.</p>
+                    </div>
+                </div>
             )}
 
             {/* Post-confirm AR Payment settlement */}

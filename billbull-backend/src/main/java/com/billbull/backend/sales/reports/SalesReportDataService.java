@@ -906,17 +906,18 @@ public class SalesReportDataService {
                             "customer", order.getCustomerName(),
                             "orderedQty", ordered,
                             "delivered", delivered,
-                            "pending", Math.max(0, ordered - delivered),
+                            // A cancelled order will never ship: nothing on it is pending.
+                            "pending", order.getStatus() == com.billbull.backend.sales.salesorder.SalesOrderStatus.CANCELLED ? 0 : Math.max(0, ordered - delivered),
                             "orderValue", order.getOrderTotal(),
                             "deliveredValue", ordered == 0 ? 0 : n(order.getOrderTotal()) * delivered / ordered,
                             "status", status(order.getStatus()));
                 })
                 .collect(Collectors.toList());
         report.setCards(List.of(
-                card("Fully Delivered", rows.stream().filter(r -> n(r.get("pending")) == 0 && n(r.get("orderedQty")) > 0).count(), "number", "orders"),
+                card("Fully Delivered", rows.stream().filter(r -> n(r.get("pending")) == 0 && n(r.get("delivered")) > 0).count(), "number", "orders"),
                 card("Partial", rows.stream().filter(r -> n(r.get("delivered")) > 0 && n(r.get("pending")) > 0).count(), "number", "orders"),
                 card("Pending", rows.stream().filter(r -> n(r.get("delivered")) == 0 && n(r.get("pending")) > 0).count(), "number", "orders"),
-                card("Pending Value", rows.stream().mapToDouble(r -> n(r.get("orderValue")) - n(r.get("deliveredValue"))).sum(), "currency", "not delivered")
+                card("Pending Value", rows.stream().filter(r -> n(r.get("pending")) > 0).mapToDouble(r -> n(r.get("orderValue")) - n(r.get("deliveredValue"))).sum(), "currency", "not delivered")
         ));
         report.setColumns(List.of(
                 col("orderNo", "Order No", "text", 16),

@@ -55,6 +55,9 @@ export function usePosBehaviourSettings({ posSettings, setPosSettings, businessD
       cartShowBatchNumber: posSettings?.cartShowBatchNumber !== false,
       cartShowSerialNumber: !!posSettings?.cartShowSerialNumber,
       cartShowExpiryDate: !!posSettings?.cartShowExpiryDate,
+      // Item cost on the till: HIDDEN | NORMAL | COST_CODE. Seeded from the stored value so an
+      // unrelated save never switches it; the backend stores HIDDEN as null.
+      costDisplayMode: posSettings?.costDisplayMode || 'HIDDEN',
       cashDrawerTriggers: posSettings?.cashDrawerTriggers ?? 'CASH_PAYMENT,CHANGE_RETURN,CASH_DROP,CASH_OUT,MANUAL_OPEN',
       operatingHoursEnabled: !!posSettings?.operatingHoursEnabled,
       operatingStartTime: posSettings?.operatingStartTime || '',

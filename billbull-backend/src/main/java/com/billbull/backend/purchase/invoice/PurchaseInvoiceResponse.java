@@ -399,4 +399,51 @@ public class PurchaseInvoiceResponse {
     public void setLocationControl(String locationControl) {
         this.locationControl = locationControl;
     }
+
+    /* ---- Transaction Preview: audit + approval workflow ---- */
+    private String createdBy;
+    private java.time.LocalDateTime createdAt;
+    private java.time.LocalDateTime updatedAt;
+    private String submittedBy;
+    private java.time.LocalDateTime submittedAt;
+    private String approvedBy;
+    private java.time.LocalDateTime approvedAt;
+    private String approvalRemarks;
+    private String rejectedBy;
+    private java.time.LocalDateTime rejectedAt;
+    private String rejectionReason;
+    private boolean stockPosted;
+    /** Vendor payment vouchers linked to this invoice (posted, cleared and pending cheques). */
+    private List<PaymentRecord> payments;
+
+    public String getCreatedBy() { return createdBy; }
+    public void setCreatedBy(String v) { this.createdBy = v; }
+    public java.time.LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(java.time.LocalDateTime v) { this.createdAt = v; }
+    public java.time.LocalDateTime getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(java.time.LocalDateTime v) { this.updatedAt = v; }
+    public String getSubmittedBy() { return submittedBy; }
+    public void setSubmittedBy(String v) { this.submittedBy = v; }
+    public java.time.LocalDateTime getSubmittedAt() { return submittedAt; }
+    public void setSubmittedAt(java.time.LocalDateTime v) { this.submittedAt = v; }
+    public String getApprovedBy() { return approvedBy; }
+    public void setApprovedBy(String v) { this.approvedBy = v; }
+    public java.time.LocalDateTime getApprovedAt() { return approvedAt; }
+    public void setApprovedAt(java.time.LocalDateTime v) { this.approvedAt = v; }
+    public String getApprovalRemarks() { return approvalRemarks; }
+    public void setApprovalRemarks(String v) { this.approvalRemarks = v; }
+    public String getRejectedBy() { return rejectedBy; }
+    public void setRejectedBy(String v) { this.rejectedBy = v; }
+    public java.time.LocalDateTime getRejectedAt() { return rejectedAt; }
+    public void setRejectedAt(java.time.LocalDateTime v) { this.rejectedAt = v; }
+    public String getRejectionReason() { return rejectionReason; }
+    public void setRejectionReason(String v) { this.rejectionReason = v; }
+    public boolean isStockPosted() { return stockPosted; }
+    public void setStockPosted(boolean v) { this.stockPosted = v; }
+    public List<PaymentRecord> getPayments() { return payments; }
+    public void setPayments(List<PaymentRecord> v) { this.payments = v; }
+
+    public record PaymentRecord(Long id, String voucherNumber, LocalDate paymentDate, String paymentMode,
+            BigDecimal paidAmount, String status, String referenceNo, String bankAccount, LocalDate chequeDate) {
+    }
 }

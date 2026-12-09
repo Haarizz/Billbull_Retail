@@ -257,6 +257,54 @@ public class Quotation  implements com.billbull.backend.common.ownership.OwnedEn
     public List<QuotationRevision> getRevisions() { return revisions; }
     public void setRevisions(List<QuotationRevision> revisions) { this.revisions = revisions; }
 
+    // ---- Approval workflow stamps (V170). Server-owned: QuotationService carries them
+    // forward on save, so a client payload can neither forge nor wipe them. ----
+    @Column(name = "submitted_by")
+    private String submittedBy;
+    @Column(name = "submitted_at")
+    private java.time.LocalDateTime submittedAt;
+    @Column(name = "approved_by")
+    private String approvedBy;
+    @Column(name = "approved_at")
+    private java.time.LocalDateTime approvedAt;
+    @Column(name = "approval_remarks", length = 1000)
+    private String approvalRemarks;
+    @Column(name = "rejected_by")
+    private String rejectedBy;
+    @Column(name = "rejected_at")
+    private java.time.LocalDateTime rejectedAt;
+    @Column(name = "rejection_reason", length = 1000)
+    private String rejectionReason;
+
+    public String getSubmittedBy() { return submittedBy; }
+    public void setSubmittedBy(String submittedBy) { this.submittedBy = submittedBy; }
+    public java.time.LocalDateTime getSubmittedAt() { return submittedAt; }
+    public void setSubmittedAt(java.time.LocalDateTime submittedAt) { this.submittedAt = submittedAt; }
+    public String getApprovedBy() { return approvedBy; }
+    public void setApprovedBy(String approvedBy) { this.approvedBy = approvedBy; }
+    public java.time.LocalDateTime getApprovedAt() { return approvedAt; }
+    public void setApprovedAt(java.time.LocalDateTime approvedAt) { this.approvedAt = approvedAt; }
+    public String getApprovalRemarks() { return approvalRemarks; }
+    public void setApprovalRemarks(String approvalRemarks) { this.approvalRemarks = approvalRemarks; }
+    public String getRejectedBy() { return rejectedBy; }
+    public void setRejectedBy(String rejectedBy) { this.rejectedBy = rejectedBy; }
+    public java.time.LocalDateTime getRejectedAt() { return rejectedAt; }
+    public void setRejectedAt(java.time.LocalDateTime rejectedAt) { this.rejectedAt = rejectedAt; }
+    public String getRejectionReason() { return rejectionReason; }
+    public void setRejectionReason(String rejectionReason) { this.rejectionReason = rejectionReason; }
+
+    /** Copies the workflow stamps from {@code source} (the stored row) onto this one. */
+    public void copyWorkflowStampsFrom(Quotation source) {
+        this.submittedBy = source == null ? null : source.submittedBy;
+        this.submittedAt = source == null ? null : source.submittedAt;
+        this.approvedBy = source == null ? null : source.approvedBy;
+        this.approvedAt = source == null ? null : source.approvedAt;
+        this.approvalRemarks = source == null ? null : source.approvalRemarks;
+        this.rejectedBy = source == null ? null : source.rejectedBy;
+        this.rejectedAt = source == null ? null : source.rejectedAt;
+        this.rejectionReason = source == null ? null : source.rejectionReason;
+    }
+
     @Override
     public Long getCreatedByUserId() {
         return createdByUserId;

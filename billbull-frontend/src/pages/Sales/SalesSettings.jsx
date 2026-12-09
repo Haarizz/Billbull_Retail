@@ -9,6 +9,7 @@ import {
     CreditCard,
     Hash,
     Info,
+    KeyRound,
     Package,
     Save,
     Settings,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getSalesSettings, saveSalesSettings } from '@billbull/shared/api/salesSettingsApi';
+import { COST_CODE_AFFIX_MAX, encodeCostCode, normaliseCostCodeFormat, normaliseCostCodeKey, validateCostCodeFormat, validateCostCodeKey } from '@billbull/shared/utils/costCode';
 
 const DEFAULT_DOCUMENT_NUMBERING = [
     { documentType: 'CUSTOMER', label: 'Customer Code', autoNumberingEnabled: true, prefix: 'CUST', nextNumber: 1 },
@@ -180,7 +182,35 @@ const zeroPricePolicies = [
     }
 ];
 
+const costDisplayModes = [
+    {
+        value: 'NORMAL',
+        label: 'Normal Cost',
+        description: 'Cost is shown as an amount (e.g. 125.50) on quotations, orders, proforma, delivery notes and invoices.',
+        icon: DollarSign,
+        tint: 'bg-slate-100 text-slate-700',
+        badge: 'Default'
+    },
+    {
+        value: 'COST_CODE',
+        label: 'Cost Code',
+        description: 'Cost is written with your letter code (e.g. NEO.OQ) so staff can read it and customers cannot.',
+        icon: KeyRound,
+        tint: 'bg-amber-100 text-amber-700',
+        badge: null
+    }
+];
+
+const COST_CODE_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+
 const sectionMeta = {
+    costCode: {
+        title: 'Cost Display',
+        subtitle: 'Normal cost or cost code',
+        description: "Choose whether sales screens show cost as an amount or in your shop's letter code. Reports are not affected.",
+        icon: KeyRound,
+        tint: 'bg-amber-100 text-amber-700'
+    },
     salesperson: {
         title: 'SalesPerson & SetTargets',
         subtitle: 'Salesperson attribution and monthly targets',
@@ -392,6 +422,14 @@ const SalesSettings = () => {
     // Mandatory Customer on back-office Sales Invoices. The POS has its own per-branch switch
     // under POS Console → Behavior.
     const [customerRequiredOnSalesInvoice, setCustomerRequiredOnSalesInvoice] = useState(false);
+    // Cost Display. NORMAL shows the amount; COST_CODE writes it with the 10-letter key
+    // (digits 1-9,0). The key is shared with every branch's POS (POS Console -> Behavior).
+    const [costDisplayMode, setCostDisplayMode] = useState('NORMAL');
+    const [costCodeKey, setCostCodeKey] = useState('');
+    // Optional constant letters around every code (e.g. Z…A) and a letter used instead of ".".
+    const [costCodePrefix, setCostCodePrefix] = useState('');
+    const [costCodeSuffix, setCostCodeSuffix] = useState('');
+    const [costCodeDecimalMark, setCostCodeDecimalMark] = useState('');
     const [documentNumbering, setDocumentNumbering] = useState(DEFAULT_DOCUMENT_NUMBERING.map((setting) => ({
         ...setting,
         preview: buildPreview(setting)
@@ -412,6 +450,11 @@ const SalesSettings = () => {
                 setSalespersonRequiredAtBackOffice(data.salespersonRequiredAtBackOffice ?? false);
                 setMonthlyTargetRequired(data.monthlyTargetRequired ?? false);
                 setCustomerRequiredOnSalesInvoice(data.customerRequiredOnSalesInvoice ?? false);
+                setCostDisplayMode(data.costDisplayMode === 'COST_CODE' ? 'COST_CODE' : 'NORMAL');
+                setCostCodeKey(data.costCodeKey || '');
+                setCostCodePrefix(data.costCodePrefix || '');
+                setCostCodeSuffix(data.costCodeSuffix || '');
+                setCostCodeDecimalMark(data.costCodeDecimalMark || '');
                 setDocumentNumbering(normalizeDocumentNumbering(data.documentNumbering));
             } catch (err) {
                 console.error('Failed to load sales settings', err);
@@ -424,6 +467,21 @@ const SalesSettings = () => {
     }, []);
 
     const persistSettings = async () => {
+        const key = normaliseCostCodeKey(costCodeKey);
+        const format = normaliseCostCodeFormat({
+            key, prefix: costCodePrefix, suffix: costCodeSuffix, decimalMark: costCodeDecimalMark,
+        });
+        const hasExtras = !!(format.prefix || format.suffix || format.decimalMark);
+        // Same rule the backend enforces: a key, when entered, must be complete; Cost Code needs one;
+        // a prefix/suffix/decimal mark needs a key and must fit it.
+        if (key || hasExtras || costDisplayMode === 'COST_CODE') {
+            const problem = validateCostCodeFormat(format);
+            if (problem) {
+                toast.error(problem);
+                setActiveScreen('costCode');
+                return false;
+            }
+        }
         setIsSaving(true);
         try {
             await saveSalesSettings({
@@ -438,12 +496,19 @@ const SalesSettings = () => {
                 salespersonRequiredAtBackOffice,
                 monthlyTargetRequired,
                 customerRequiredOnSalesInvoice,
+                costDisplayMode,
+                costCodeKey: key || null,
+                costCodePrefix: format.prefix || null,
+                costCodeSuffix: format.suffix || null,
+                costCodeDecimalMark: format.decimalMark || null,
                 documentNumbering
             });
             toast.success('Configure & customize saved successfully');
+            return true;
         } catch (err) {
             console.error('Failed to save settings', err);
-            toast.error('Failed to save settings');
+            toast.error(err?.response?.data?.message || 'Failed to save settings');
+            return false;
         } finally {
             setIsSaving(false);
         }
@@ -478,6 +543,9 @@ const SalesSettings = () => {
         ? 'No rounding'
         : `${roundingModes.find((mode) => mode.value === roundingMode)?.label || 'Nearest'} · step ${Number(roundingPrecision).toFixed(2)}`;
     const customerSummary = customerRequiredOnSalesInvoice ? 'Required · walk-in blocked' : 'Optional · walk-in allowed';
+    const costCodeSummary = costDisplayMode === 'COST_CODE'
+        ? `Cost Code · ${costCodeKey ? `${costCodePrefix}${normaliseCostCodeKey(costCodeKey)}${costCodeSuffix}` : 'key not set'}`
+        : 'Normal Cost';
     const zeroPriceSummary = zeroPricePolicies.find((p) => p.value === zeroPricePolicy)?.label || 'Allow';
     const salespersonSummary = (() => {
         const on = [];
@@ -596,6 +664,7 @@ const SalesSettings = () => {
                         <HubCard meta={sectionMeta.customer} value={customerSummary} onClick={() => setActiveScreen('customer')} />
                         <HubCard meta={sectionMeta.rounding} value={roundingSummary} onClick={() => setActiveScreen('rounding')} />
                         <HubCard meta={sectionMeta.numbering} value={numberingSummary} onClick={() => setActiveScreen('numbering')} />
+                        <HubCard meta={sectionMeta.costCode} value={costCodeSummary} onClick={() => setActiveScreen('costCode')} />
                     </section>
                 </main>
                 {stockCheckModal}
@@ -825,6 +894,150 @@ const SalesSettings = () => {
 
                     <div className="mt-5 rounded-2xl border border-violet-100 bg-violet-50 px-4 py-4 text-sm leading-6 text-violet-800">
                         This policy applies to Sales Invoices, Sales Orders, Quotations, and Proforma Invoices. Draft saves follow the same rule so zero-price lines are caught early.
+                    </div>
+                </SectionShell>
+                {stockCheckModal}
+            </>
+        );
+    }
+
+    if (activeScreen === 'costCode') {
+        const key = normaliseCostCodeKey(costCodeKey);
+        const keyProblem = key ? validateCostCodeKey(key) : null;
+        const format = normaliseCostCodeFormat({
+            key, prefix: costCodePrefix, suffix: costCodeSuffix, decimalMark: costCodeDecimalMark,
+        });
+        // Prefix/suffix/mark problems, shown only once the key itself is fine.
+        const formatProblem = key && !keyProblem ? validateCostCodeFormat(format) : null;
+        const examples = [125, 12.5, 1480, 99.95];
+        const lettersOnly = (value) => value.toUpperCase().replace(/[^A-Z]/g, '');
+        return (
+            <>
+                <SectionShell meta={sectionMeta.costCode} onBack={() => setActiveScreen('hub')} onSave={persistSettings} isSaving={isSaving}>
+                    <div className="space-y-4">
+                        {costDisplayModes.map((mode) => (
+                            <OptionCard
+                                key={mode.value}
+                                active={costDisplayMode === mode.value}
+                                label={mode.label}
+                                description={mode.description}
+                                badge={costDisplayMode === mode.value ? 'Active' : (mode.badge || null)}
+                                icon={mode.icon}
+                                tint={mode.tint}
+                                onClick={() => setCostDisplayMode(mode.value)}
+                            />
+                        ))}
+                    </div>
+
+                    <div className="mt-5 rounded-2xl border border-slate-200 bg-white px-4 py-4">
+                        <h3 className="text-sm font-bold text-slate-900">Cost code key</h3>
+                        <p className="mt-1 text-xs leading-5 text-slate-600">
+                            Ten different letters, one for each digit 1, 2, 3 … 9, 0 — for example NEWBODHURQ.
+                            {costDisplayMode === 'COST_CODE' ? ' Required for Cost Code.' : ' Optional here; a POS branch set to Cost Code also uses this key.'}
+                        </p>
+                        <input
+                            type="text"
+                            value={costCodeKey}
+                            maxLength={10}
+                            onChange={(e) => setCostCodeKey(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                            className={`${INPUT} mt-3 max-w-xs font-mono text-base tracking-[0.3em]`}
+                            placeholder="NEWBODHURQ"
+                            aria-label="Cost code key"
+                            data-testid="cost-code-key-input"
+                        />
+                        {keyProblem && <p className="mt-2 text-xs font-medium text-rose-600">{keyProblem}</p>}
+
+                        <div className="mt-4 overflow-x-auto">
+                            <table className="border-collapse text-center" data-testid="cost-code-key-table">
+                                <tbody>
+                                    <tr>
+                                        {COST_CODE_DIGITS.map((digit, i) => (
+                                            <td key={`l${digit}`} className="h-10 w-10 border border-slate-300 font-mono text-lg font-bold text-slate-900">
+                                                {key[i] || ''}
+                                            </td>
+                                        ))}
+                                    </tr>
+                                    <tr>
+                                        {COST_CODE_DIGITS.map((digit) => (
+                                            <td key={`d${digit}`} className="h-10 w-10 border border-slate-300 text-lg font-bold text-slate-500">{digit}</td>
+                                        ))}
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {key && !keyProblem && !formatProblem && (
+                            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="cost-code-examples">
+                                {examples.map((amount) => (
+                                    <div key={amount} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                                        <p className="text-slate-500">{amount.toFixed(2)}</p>
+                                        <p className="font-mono text-sm font-bold tracking-wider text-slate-900">{encodeCostCode(amount, format)}</p>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="mt-5 rounded-2xl border border-slate-200 bg-white px-4 py-4">
+                        <h3 className="text-sm font-bold text-slate-900">Prefix, suffix &amp; decimal mark</h3>
+                        <p className="mt-1 text-xs leading-5 text-slate-600">
+                            Optional. A prefix and suffix are the same letters on every code, so a short code such as NE
+                            is not mistaken for a 2-digit price (prefix Z, suffix A: 12 → ZNEA). The decimal mark is a
+                            letter that is not in the key, written instead of the dot (mark X: 12.50 → NEXOQ). Leave it
+                            blank to keep the dot.
+                        </p>
+                        <div className="mt-3 grid max-w-xl grid-cols-1 gap-3 sm:grid-cols-3">
+                            <label className="text-xs font-semibold text-slate-600">
+                                Prefix
+                                <input
+                                    type="text"
+                                    value={costCodePrefix}
+                                    maxLength={COST_CODE_AFFIX_MAX}
+                                    onChange={(e) => setCostCodePrefix(lettersOnly(e.target.value))}
+                                    className={`${INPUT} mt-1 font-mono text-base tracking-[0.3em]`}
+                                    placeholder="e.g. Z"
+                                    aria-label="Cost code prefix"
+                                    data-testid="cost-code-prefix-input"
+                                />
+                            </label>
+                            <label className="text-xs font-semibold text-slate-600">
+                                Suffix
+                                <input
+                                    type="text"
+                                    value={costCodeSuffix}
+                                    maxLength={COST_CODE_AFFIX_MAX}
+                                    onChange={(e) => setCostCodeSuffix(lettersOnly(e.target.value))}
+                                    className={`${INPUT} mt-1 font-mono text-base tracking-[0.3em]`}
+                                    placeholder="e.g. A"
+                                    aria-label="Cost code suffix"
+                                    data-testid="cost-code-suffix-input"
+                                />
+                            </label>
+                            <label className="text-xs font-semibold text-slate-600">
+                                Decimal mark
+                                <input
+                                    type="text"
+                                    value={costCodeDecimalMark}
+                                    maxLength={1}
+                                    onChange={(e) => setCostCodeDecimalMark(lettersOnly(e.target.value))}
+                                    className={`${INPUT} mt-1 font-mono text-base tracking-[0.3em]`}
+                                    placeholder="."
+                                    aria-label="Cost code decimal mark"
+                                    data-testid="cost-code-decimal-mark-input"
+                                />
+                            </label>
+                        </div>
+                        {formatProblem && <p className="mt-2 text-xs font-medium text-rose-600" data-testid="cost-code-format-problem">{formatProblem}</p>}
+                        {!key && (costCodePrefix || costCodeSuffix || costCodeDecimalMark) && (
+                            <p className="mt-2 text-xs font-medium text-amber-700">Enter the cost code key above first.</p>
+                        )}
+                    </div>
+
+                    <div className="mt-5 rounded-2xl border border-amber-100 bg-amber-50 px-4 py-4 text-sm leading-6 text-amber-900">
+                        Applies to the selling screens: Quotations, Sales Orders, Proforma Invoices, Delivery Notes and
+                        Sales Invoices (item picker cost, cost and profit totals). Reports, printed documents and accounting
+                        always use the real cost. For the POS till, choose Hidden, Normal Cost or Cost Code per branch under
+                        POS Console → Behavior.
                     </div>
                 </SectionShell>
                 {stockCheckModal}

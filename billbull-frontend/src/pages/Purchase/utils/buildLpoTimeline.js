@@ -18,13 +18,27 @@ export function buildLpoTimeline(lpo, advances = []) {
 
     (lpo.approvalHistory || []).forEach((h) => {
         if (!h.approvedAt && !h.remarks) return;
+        const step = h.displayName || h.stepName;
+        const verb = { APPROVED: 'Approved', REJECTED: 'Rejected' }[String(h.status || '').toUpperCase()] || h.status || 'Approval';
         events.push({
             key: `ah-${h.stepOrder}`,
-            label: `${h.status || 'Approval'}${h.stepName ? ` — ${h.stepName}` : ''}${h.remarks ? `: ${h.remarks}` : ''}`,
+            label: `${verb}${step ? ` — ${step}` : ''}${h.remarks ? `: ${h.remarks}` : ''}`,
             date: h.approvedAt || null,
             by: h.approvedBy || h.displayName || (h.stepOrder != null ? `Step ${h.stepOrder}` : null),
         });
     });
+
+    if (lpo.sentToVendorAt) {
+        const viaEmail = String(lpo.sentToVendorVia || '').toUpperCase() === 'EMAIL';
+        events.push({
+            key: 'sent',
+            label: viaEmail
+                ? `Sent to vendor by email${lpo.sentToVendorEmail ? ` (${lpo.sentToVendorEmail})` : ''}`
+                : 'Marked as sent to vendor',
+            date: lpo.sentToVendorAt,
+            by: lpo.sentToVendorBy || null,
+        });
+    }
 
     (advances || []).forEach((a) => {
         events.push({

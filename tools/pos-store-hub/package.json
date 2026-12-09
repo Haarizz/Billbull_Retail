@@ -1,0 +1,20 @@
+{
+  "name": "billbull-pos-store-hub",
+  "private": true,
+  "version": "0.1.0",
+  "description": "BillBull Store Hub: a second copy of a shop's offline sales, a shared stock count and catalogue. Never posts anything.",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js run",
+    "test": "node --test test/*.test.js",
+    "build": "pkg . --targets node18-win-x64 --options no-warnings --output dist/BillBullStoreHub.exe",
+    "build:installer": "npm run build && iscc installer\\BillBullStoreHub.iss"
+  },
+  "bin": "server.js",
+  "pkg": {
+    "assets": []
+  }
+}

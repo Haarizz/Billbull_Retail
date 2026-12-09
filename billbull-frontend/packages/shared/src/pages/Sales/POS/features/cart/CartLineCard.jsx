@@ -3,6 +3,8 @@ import { AlertTriangle, Handshake, Layers, Minus, Plus, Trash2 } from 'lucide-re
 import { CurrencyAmount } from '../../POSCurrency';
 import { getCartPriceWarning, isCustomerPricedLine, tierMarkerOf } from '../../posUtils';
 import { computeLineTaxTotals, resolveLineTaxRate } from '../../../../../utils/vatMath';
+import { COST_DISPLAY_MODES, posCostDisplay } from '../../../../../utils/costCode';
+import CostValue from '../../../../../components/CostValue';
 
 // Accent colours cycled by line number. Each entry spells out full class names so
 // Tailwind can see them at build time.
@@ -148,6 +150,7 @@ export const CartLineCard = React.memo(({
   const code = item.code || item.barcode;
   const priceWarning = getCartPriceWarning(item);
   const tierMarker = tierMarkerOf(item);
+  const costDisplay = posCostDisplay(posSettings);
 
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
 
@@ -244,6 +247,13 @@ export const CartLineCard = React.memo(({
           {item.discount > 0 && (
             <span className="inline-flex items-center rounded-md bg-green-50 px-2 py-0.5 text-[10px] font-semibold text-green-600">
               −{item.discount}% disc
+            </span>
+          )}
+          {/* Item cost per POS Settings → Behavior → Item Cost (hidden by default). Per the line's unit. */}
+          {costDisplay.mode !== COST_DISPLAY_MODES.HIDDEN && item.cost != null && item.cost !== '' && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600" data-testid="cart-line-cost">
+              {costDisplay.mode === COST_DISPLAY_MODES.COST_CODE ? 'C' : 'Cost'}
+              <CostValue value={item.cost} display={costDisplay} renderAmount={formatCurrency} />
             </span>
           )}
           {isCustomerPricedLine(item) && (

@@ -84,6 +84,39 @@ public class PurchaseInvoiceService {
     private final com.billbull.backend.purchase.vendor.VendorValidationService vendorValidationService;
     private final ReceivingLocationService receivingLocationService;
 
+    /**
+     * Goods Return Vouchers raised against a GRN before it was invoiced. Field-injected and
+     * optional so the constructor (and the unit tests that build this service) stay unchanged;
+     * null simply means "no returns to account for".
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.billbull.backend.purchase.returns.PurchaseReturnRepository purchaseReturnRepository;
+
+    private static final java.util.List<com.billbull.backend.purchase.returns.PurchaseReturnStatus> POSTED_GRV_STATUSES =
+            java.util.List.of(com.billbull.backend.purchase.returns.PurchaseReturnStatus.POSTED,
+                    com.billbull.backend.purchase.returns.PurchaseReturnStatus.APPROVED);
+
+    /** GRN Clearing already released by GRVs posted against this GRN before invoicing. */
+    private BigDecimal grnClearingReleasedByReturns(Long grnId) {
+        if (purchaseReturnRepository == null || grnId == null) return BigDecimal.ZERO;
+        BigDecimal v = purchaseReturnRepository.sumGrnClearingReturnedForGrn(grnId, POSTED_GRV_STATUSES);
+        return v != null ? v : BigDecimal.ZERO;
+    }
+
+    /** Quantity per GRN line (in the line's unit) returned on GRVs before invoicing. */
+    private java.util.Map<Long, BigDecimal> returnedBeforeInvoiceByGrnLine(Long grnId) {
+        if (purchaseReturnRepository == null || grnId == null) return java.util.Map.of();
+        java.util.Map<Long, BigDecimal> out = new java.util.HashMap<>();
+        for (Object[] row : purchaseReturnRepository.sumQuantityBySourceLineAndMode(
+                com.billbull.backend.purchase.returns.GrvSourceType.GRN, grnId, POSTED_GRV_STATUSES,
+                com.billbull.backend.purchase.returns.GrvSettlementMode.GRN_CLEARING)) {
+            if (row[0] != null && row[1] != null) {
+                out.put(((Number) row[0]).longValue(), new BigDecimal(row[1].toString()));
+            }
+        }
+        return out;
+    }
+
     public PurchaseInvoiceService(PurchaseInvoiceRepository repository, GrnRepository grnRepo,
             PostingEngineService postingEngineService, StockMovementService stockService,
             ProductRepository productRepository, ProductPricingRepository productPricingRepository,
@@ -334,6 +367,21 @@ public class PurchaseInvoiceService {
         return dto;
     }
 
+    /**
+     * Paid quantity of a GRN line still to be invoiced after {@code returned} units (in the line's
+     * unit) went back on GRVs. Returned units are taken from the free (FOC) quantity first when
+     * it is in the same unit, since returning free goods leaves nothing to bill less.
+     */
+    static int invoiceableQty(com.billbull.backend.purchase.grn.GrnItemEntity line, BigDecimal returned) {
+        int accepted = line.getAcceptedQty() != null ? line.getAcceptedQty() : 0;
+        int foc = line.getFocQty() != null ? line.getFocQty() : 0;
+        boolean focSameUnit = line.getFocUnit() == null || line.getFocUnit().isBlank()
+                || line.getFocUnit().equalsIgnoreCase(line.getUom() != null ? line.getUom() : "");
+        int returnedUnits = returned == null ? 0 : returned.setScale(0, java.math.RoundingMode.CEILING).intValue();
+        int paidReturned = Math.max(0, returnedUnits - (focSameUnit ? foc : 0));
+        return Math.max(0, accepted - paidReturned);
+    }
+
     public PurchaseInvoiceResponse createDraftFromGrn(Long grnId) {
         GrnEntity grn = grnRepo.findById(grnId).orElseThrow(() -> new RuntimeException("GRN not found"));
         vendorValidationService.validateVendorEligibleForPurchasing(grn.getVendorId());
@@ -369,19 +417,41 @@ public class PurchaseInvoiceService {
                         .map(i -> i.getProductCode())
                         .toList());
 
-        var lineItems = grn.getItems().stream().map(i -> {
+        // Goods already sent back on a GRV before invoicing are not billed: the invoice covers
+        // only what was kept. Returned FOC units come off the FOC first, then the paid quantity.
+        java.util.Map<Long, BigDecimal> returnedByLine = returnedBeforeInvoiceByGrnLine(grn.getId());
+
+        var lineItems = grn.getItems().stream().filter(i -> {
+            BigDecimal returned = returnedByLine.getOrDefault(i.getId(), BigDecimal.ZERO);
+            return returned.signum() == 0 || invoiceableQty(i, returned) > 0; // fully returned → nothing to bill
+        }).map(i -> {
             InvoiceItemDraft d = new InvoiceItemDraft();
+            BigDecimal returned = returnedByLine.getOrDefault(i.getId(), BigDecimal.ZERO);
+            boolean partlyReturned = returned.signum() > 0;
+            int invoiceQty = partlyReturned ? invoiceableQty(i, returned)
+                    : (i.getAcceptedQty() != null ? i.getAcceptedQty() : 0);
 
             d.setItemCode(i.getProductCode());
             d.setItemName(i.getProductName());
             d.setImage(imageMap.get(i.getProductCode()));
             d.setUom(i.getUom());
-            d.setQty(i.getAcceptedQty());
-            BigDecimal qty = BigDecimal.valueOf(i.getAcceptedQty() != null ? i.getAcceptedQty() : 0);
+            d.setQty(invoiceQty);
+            BigDecimal qty = BigDecimal.valueOf(invoiceQty);
             BigDecimal grossUnitCost = nvl(i.getUnitCost());
-            BigDecimal netLineBase = i.getLineTotal() != null
-                    ? i.getLineTotal()
-                    : (i.getNetCost() != null ? i.getNetCost() : grossUnitCost).multiply(qty);
+            BigDecimal netLineBase;
+            if (!partlyReturned && i.getLineTotal() != null) {
+                netLineBase = i.getLineTotal();
+            } else if (partlyReturned) {
+                // Re-price the kept quantity at the GRN's net unit cost.
+                BigDecimal acceptedQty = BigDecimal.valueOf(i.getAcceptedQty() != null ? i.getAcceptedQty() : 0);
+                BigDecimal unitNet = i.getNetCost() != null ? i.getNetCost()
+                        : (i.getLineTotal() != null && acceptedQty.signum() > 0
+                                ? i.getLineTotal().divide(acceptedQty, 4, java.math.RoundingMode.HALF_UP)
+                                : grossUnitCost);
+                netLineBase = unitNet.multiply(qty).setScale(2, java.math.RoundingMode.HALF_UP);
+            } else {
+                netLineBase = (i.getNetCost() != null ? i.getNetCost() : grossUnitCost).multiply(qty);
+            }
             BigDecimal netUnitCost = i.getNetCost() != null
                     ? i.getNetCost()
                     : (qty.compareTo(BigDecimal.ZERO) > 0
@@ -403,7 +473,7 @@ public class PurchaseInvoiceService {
             BigDecimal taxPercent = i.getPurchaseTax() != null
                     ? i.getPurchaseTax()
                     : purchaseTaxResolutionService.resolvePurchaseTaxRateForProduct(i.getProduct(), grn.getBranchId());
-            BigDecimal taxAmount = i.getTaxAmount() != null
+            BigDecimal taxAmount = (!partlyReturned && i.getTaxAmount() != null)
                     ? i.getTaxAmount()
                     : netLineBase
                             .multiply(taxPercent)
@@ -497,6 +567,39 @@ public class PurchaseInvoiceService {
         invoice.setStatus(InvoiceStatus.PENDING_APPROVAL);
         invoice.setSubmittedBy(username);
         invoice.setSubmittedAt(LocalDateTime.now());
+        // A fresh submission starts a fresh decision.
+        invoice.setRejectedBy(null);
+        invoice.setRejectedAt(null);
+        invoice.setRejectionReason(null);
+        invoice.setApprovalRemarks(null);
+
+        return toResponse(invoice);
+    }
+
+    /* ================= REJECT ================= */
+
+    /**
+     * Sends a PENDING_APPROVAL invoice back to DRAFT so it can be corrected and resubmitted.
+     * Nothing has been posted yet (stock, batches and GL only move on approval), so there is
+     * nothing to undo. A reason is required.
+     */
+    public PurchaseInvoiceResponse reject(Long id, String username, String reason) {
+        PurchaseInvoice invoice = getEntity(id);
+
+        if (invoice.getStatus() != InvoiceStatus.PENDING_APPROVAL) {
+            throw new IllegalStateException("Only an invoice pending approval can be rejected");
+        }
+        if (invoice.isStockPosted()) {
+            throw new IllegalStateException("Stock already posted for this invoice");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("A reason is required to reject the invoice");
+        }
+
+        invoice.setStatus(InvoiceStatus.DRAFT);
+        invoice.setRejectedBy(username);
+        invoice.setRejectedAt(LocalDateTime.now());
+        invoice.setRejectionReason(reason.trim());
 
         return toResponse(invoice);
     }
@@ -508,6 +611,15 @@ public class PurchaseInvoiceService {
         @CacheEvict(value = "productList", allEntries = true)
     })
     public PurchaseInvoice approve(Long id, String approver) {
+        return approve(id, approver, null);
+    }
+
+    /** Approve and post; {@code remarks} is the approver's optional note. */
+    @Caching(evict = {
+        @CacheEvict(value = "stockAvailability", allEntries = true),
+        @CacheEvict(value = "productList", allEntries = true)
+    })
+    public PurchaseInvoice approve(Long id, String approver, String remarks) {
         PurchaseInvoice invoice = getEntity(id);
         vendorValidationService.validateVendorEligibleForPurchasing(invoice.getVendorId());
 
@@ -558,6 +670,7 @@ public class PurchaseInvoiceService {
         invoice.setStatus(InvoiceStatus.POSTED);
         invoice.setApprovedBy(approver);
         invoice.setApprovedAt(LocalDateTime.now());
+        invoice.setApprovalRemarks(remarks == null || remarks.isBlank() ? null : remarks.trim());
 
         Long warehouseId = invoice.getWarehouse() != null ? invoice.getWarehouse().getId() : null;
 
@@ -726,7 +839,10 @@ public class PurchaseInvoiceService {
         // 🔵 AUTO-GENERATE JOURNAL ENTRY
         // If AGAINST_GRN: Dr. GRN Clearing, Cr. Accounts Payable
         // If DIRECT: Dr. Inventory, Cr. Accounts Payable
-        postingEngineService.createJournalFromPurchaseInvoice(invoice);
+        // GRVs posted against the GRN before this invoice already released part of its accrual.
+        boolean againstGrn = "AGAINST_GRN".equalsIgnoreCase(invoice.getSourceType()) && invoice.getGrnId() != null;
+        postingEngineService.createJournalFromPurchaseInvoice(invoice,
+                againstGrn ? grnClearingReleasedByReturns(invoice.getGrnId()) : BigDecimal.ZERO);
 
         return invoice;
     }
@@ -734,6 +850,15 @@ public class PurchaseInvoiceService {
     /* ================= PAYMENT ================= */
 
     public PurchaseInvoice recordPayment(Long id, BigDecimal amount, String paymentModeStr, String bankAccount, String chequeDateStr) {
+        return recordPayment(id, amount, paymentModeStr, bankAccount, chequeDateStr, null);
+    }
+
+    /**
+     * @param reference optional user reference (cheque number, bank TXN id); when blank the
+     *                  voucher keeps the auto "Auto-PV for INV: …" reference.
+     */
+    public PurchaseInvoice recordPayment(Long id, BigDecimal amount, String paymentModeStr, String bankAccount,
+            String chequeDateStr, String reference) {
         PurchaseInvoice invoice = getEntity(id);
 
         if (invoice.getStatus() != InvoiceStatus.POSTED) {
@@ -764,7 +889,11 @@ public class PurchaseInvoiceService {
         }
         pv.setPaymentMode(resolvedMode);
         pv.setAmount(amount);
-        pv.setReferenceNumber("Auto-PV for INV: " + invoice.getInvoiceNumber());
+        String userRef = reference != null ? reference.trim() : "";
+        if (userRef.length() > 200) userRef = userRef.substring(0, 200);
+        pv.setReferenceNumber(userRef.isEmpty()
+                ? "Auto-PV for INV: " + invoice.getInvoiceNumber()
+                : userRef + " (INV: " + invoice.getInvoiceNumber() + ")");
         pv.setInvoiceId(invoice.getId());
         if (bankAccount != null && !bankAccount.isBlank()) {
             pv.setBankAccount(bankAccount);
@@ -814,7 +943,19 @@ public class PurchaseInvoiceService {
     }
 
     public PurchaseInvoiceResponse getResponse(Long id) {
-        return toResponse(getEntity(id));
+        PurchaseInvoiceResponse dto = toResponse(getEntity(id));
+        // Single-invoice reads only (not the list): the preview's payment history.
+        // Rejected vouchers never paid anything; everything else (incl. pending cheques) is shown.
+        dto.setPayments(paymentVoucherService.getVouchersForInvoice(id).stream()
+                .filter(pv -> pv.getStatus() != com.billbull.backend.purchase.payment.PaymentStatus.REJECTED)
+                .map(pv -> new PurchaseInvoiceResponse.PaymentRecord(
+                        pv.getId(), pv.getVoucherNumber(), pv.getPaymentDate(),
+                        pv.getPaymentMode() != null ? pv.getPaymentMode().name() : null,
+                        pv.getAmount(),
+                        pv.getStatus() != null ? pv.getStatus().name() : null,
+                        pv.getReferenceNumber(), pv.getBankAccount(), pv.getChequeDate()))
+                .toList());
+        return dto;
     }
 
     /* ================= INTERNAL HELPERS ================= */
@@ -1184,6 +1325,19 @@ public class PurchaseInvoiceService {
         dto.setDueDate(invoice.getDueDate());
         dto.setStatus(invoice.getStatus());
         dto.setPaymentStatus(resolvedPaymentStatus);
+
+        dto.setCreatedBy(invoice.getCreatedBy());
+        dto.setCreatedAt(invoice.getCreatedAt());
+        dto.setUpdatedAt(invoice.getUpdatedAt());
+        dto.setSubmittedBy(invoice.getSubmittedBy());
+        dto.setSubmittedAt(invoice.getSubmittedAt());
+        dto.setApprovedBy(invoice.getApprovedBy());
+        dto.setApprovedAt(invoice.getApprovedAt());
+        dto.setApprovalRemarks(invoice.getApprovalRemarks());
+        dto.setRejectedBy(invoice.getRejectedBy());
+        dto.setRejectedAt(invoice.getRejectedAt());
+        dto.setRejectionReason(invoice.getRejectionReason());
+        dto.setStockPosted(invoice.isStockPosted());
 
         if (invoice.getItems() != null) {
             // Bulk-fetch primary images by item code

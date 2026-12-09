@@ -13,7 +13,7 @@ export function getProformaStatusBadge(statusVal) {
         case 'INVOICED':
             return { label: 'Invoiced', colorClasses: `bg-indigo-100 text-indigo-700 ${BADGE_BASE}` };
         case 'CANCELLED':
-            return { label: 'Cancelled', colorClasses: `bg-slate-200 text-slate-600 ${BADGE_BASE}` };
+            return { label: 'Cancelled', colorClasses: `bg-red-100 text-red-700 ${BADGE_BASE}` };
         case 'EXPIRED':
             return { label: 'Expired', colorClasses: `bg-amber-100 text-amber-700 ${BADGE_BASE}` };
         case 'DRAFT':

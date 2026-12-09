@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
     X, Edit, Printer, Mail, Copy, Clock, User, MessageSquare, Receipt,
-    Building2, Link2, CheckCircle2, AlertCircle, CalendarClock, MoreHorizontal, ChevronDown,
+    Building2, Link2, CheckCircle2, AlertCircle, CalendarClock, MoreHorizontal, ChevronDown, Send, Ban,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import RecordPreviewShell from './RecordPreviewShell';
 import ProformaItemsTable from './ProformaItemsTable';
-import { getProformaById } from '../../../api/proformaApi';
+import ProformaWorkflowDialog, { ISSUE_BALANCE_TOLERANCE } from './ProformaWorkflowDialog';
+import { getProformaById, issueProforma, cancelProforma } from '../../../api/proformaApi';
+import { usePermissions } from '@billbull/shared/context/PermissionContext';
 import { getProformaStatusBadge, resolveProformaSourceType } from '../utils/proformaStatusBadge';
 import { getAvailableProformaActions } from '../utils/proformaActionRules';
 import { buildProformaTimeline } from '../utils/buildProformaTimeline';
+import { getProformaLifecycle, SalesLifecycleCard, LifecycleStrip } from './SalesDocumentLifecycle';
 import { resolveCustomer, resolveDefaultShippingAddress } from '../../../utils/customerResolution';
 import { formatDisplayDate } from '@billbull/shared/utils/dateUtils';
 import { copyToClipboard } from '../../../utils/clipboard';
@@ -44,11 +48,13 @@ function OverflowMenu({ children, label = 'More' }) {
     );
 }
 
-function MenuItem({ onClick, icon: Icon, children, disabled }) {
+function MenuItem({ onClick, icon: Icon, children, disabled, danger = false, positive = false }) {
+    const tone = danger ? 'text-red-600 hover:bg-red-50' : positive ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-700 hover:bg-slate-50';
+    const iconTone = danger ? 'text-red-500' : positive ? 'text-emerald-500' : 'text-slate-400';
     return (
         <button type="button" role="menuitem" onClick={onClick} disabled={disabled}
-            className="w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 text-slate-700 hover:bg-slate-50">
-            {Icon && <Icon size={13} className="text-slate-400" />} {children}
+            className={`w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 ${tone}`}>
+            {Icon && <Icon size={13} className={iconTone} />} {children}
         </button>
     );
 }
@@ -113,15 +119,23 @@ export default function ProformaPreview({
     onPrint,
     onOpenEmailModal,
     isPrinting = false,
+    onChanged,
 }) {
     const [proforma, setProforma] = useState(null);
     const [loadState, setLoadState] = useState('loading');
     const [activeTab, setActiveTab] = useState('timeline');
     const { canEdit } = usePermission('SALES');
+    // Issue / cancel are gated like the server's endpoints (sales.proforma edit).
+    const { canEdit: canEditModule } = usePermissions();
+    const canRunSteps = canEditModule('sales.proforma');
 
-    const fetchProforma = useCallback(async () => {
+    const [step, setStep] = useState(null);
+    const [stepBusy, setStepBusy] = useState(false);
+    const [stepError, setStepError] = useState('');
+
+    const fetchProforma = useCallback(async ({ quiet = false } = {}) => {
         if (!proformaId) return;
-        setLoadState('loading');
+        if (!quiet) setLoadState('loading');
         try {
             const data = await getProformaById(proformaId);
             if (!data) { setLoadState('not-found'); return; }
@@ -136,7 +150,32 @@ export default function ProformaPreview({
     }, [proformaId]);
 
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    useEffect(() => { fetchProforma(); setActiveTab('timeline'); }, [fetchProforma]);
+    useEffect(() => { fetchProforma(); setActiveTab('timeline'); setStep(null); setStepError(''); }, [fetchProforma]);
+
+    const openStep = (kind) => { setStepError(''); setStep(kind); };
+    const closeStep = () => { if (!stepBusy) { setStep(null); setStepError(''); } };
+
+    const runStep = async ({ remarks }) => {
+        if (!proforma?.id || !step) return;
+        setStepBusy(true);
+        setStepError('');
+        try {
+            if (step === 'issue') await issueProforma(proforma.id);
+            else await cancelProforma(proforma.id, remarks);
+            setStep(null);
+            toast.success(`${proforma.piNumber} ${step === 'issue' ? 'issued — stock reserved' : 'cancelled'}.`);
+            await fetchProforma({ quiet: true });
+            onChanged?.();
+        } catch (err) {
+            // Stock short, balance still due, a live delivery note, or someone else moved it
+            // first: say so in the dialog and show where the proforma is now.
+            const data = err?.response?.data;
+            setStepError((typeof data === 'string' && data) || data?.message || data?.error || err?.message || 'The step could not be completed.');
+            if (err?.response?.status === 409) fetchProforma({ quiet: true });
+        } finally {
+            setStepBusy(false);
+        }
+    };
 
     const timeline = useMemo(() => buildProformaTimeline(proforma), [proforma]);
 
@@ -179,10 +218,25 @@ export default function ProformaPreview({
         proforma.linkedSalesInvoiceNumber && { label: 'Sales Invoice', ref: proforma.linkedSalesInvoiceNumber },
     ].filter(Boolean) : [];
 
+    const piStatus = String(proforma?.status || '').toUpperCase();
+    // A paid draft's next step (Issue) is the header's primary button; otherwise Print is. An
+    // unpaid draft goes to the editor to take payment first (the server refuses to issue it).
+    const canIssue = canRunSteps && piStatus === 'DRAFT' && balanceDue <= ISSUE_BALANCE_TOLERANCE;
+    const canCancel = canRunSteps && ['DRAFT', 'ISSUED'].includes(piStatus);
+
+    const lifecycle = getProformaLifecycle(proforma, { advanceTotal, balanceDue });
+    const lifecycleActions = {
+        edit: canEditProforma && { label: 'Open proforma', icon: Edit, onClick: () => onEdit?.(proforma) },
+        email: canEmail && { label: 'Email customer', icon: Mail, onClick: () => onOpenEmailModal?.(proforma) },
+        issue: canIssue && { label: 'Issue proforma', icon: Send, onClick: () => openStep('issue') },
+    };
+
     const secondaryActions = (
         <>
+            {canIssue && canPrint && <MenuItem onClick={() => onPrint?.(proforma)} icon={Printer}>Print</MenuItem>}
             {canEmail && <MenuItem onClick={() => onOpenEmailModal?.(proforma)} icon={Mail}>Email</MenuItem>}
             {canEditProforma && <MenuItem onClick={() => onEdit?.(proforma)} icon={Edit}>Edit</MenuItem>}
+            {canCancel && <MenuItem onClick={() => openStep('cancel')} icon={Ban} danger>Cancel Proforma</MenuItem>}
         </>
     );
 
@@ -211,12 +265,21 @@ export default function ProformaPreview({
                 </div>
 
                 <div className="hidden md:flex flex-wrap items-center justify-end gap-2 shrink-0 max-w-full">
-                    {canPrint && (
+                    {canIssue ? (
+                        <button onClick={() => openStep('issue')} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold">
+                            <Send size={13} /> Issue Proforma
+                        </button>
+                    ) : canPrint && (
                         <button onClick={() => onPrint?.(proforma)} disabled={isPrinting} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
                             <Printer size={13} /> Print
                         </button>
                     )}
                     <div className="hidden xl:flex items-center gap-2">
+                        {canIssue && canPrint && (
+                            <button onClick={() => onPrint?.(proforma)} disabled={isPrinting} title="Print proforma" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium disabled:opacity-50">
+                                <Printer size={13} /> Print
+                            </button>
+                        )}
                         {canEmail && (
                             <button onClick={() => onOpenEmailModal?.(proforma)} title="Email proforma" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium">
                                 <Mail size={13} /> Email
@@ -227,8 +290,13 @@ export default function ProformaPreview({
                                 <Edit size={13} /> Edit
                             </button>
                         )}
+                        {canCancel && (
+                            <button onClick={() => openStep('cancel')} title="Cancel proforma" className="h-8 px-3 border border-red-200 rounded-md bg-white hover:bg-red-50 text-red-600 flex items-center gap-1.5 text-xs font-medium">
+                                <Ban size={13} /> Cancel
+                            </button>
+                        )}
                     </div>
-                    {(canEmail || canEditProforma) && (
+                    {(canEmail || canEditProforma || canCancel || (canIssue && canPrint)) && (
                         <div className="xl:hidden"><OverflowMenu>{secondaryActions}</OverflowMenu></div>
                     )}
                     <button onClick={onBack} aria-label="Close preview" className="group h-8 w-8 rounded-md border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-500 flex items-center justify-center transition-colors">
@@ -236,6 +304,7 @@ export default function ProformaPreview({
                     </button>
                 </div>
             </div>
+            <LifecycleStrip next={lifecycle.next} actions={lifecycleActions} />
         </div>
     );
 
@@ -330,6 +399,8 @@ export default function ProformaPreview({
 
     const rightRail = proforma && (
         <>
+            <SalesLifecycleCard rows={lifecycle.rows} />
+
             <RailCard title="Customer Information" icon={User} collapsible defaultOpen>
                 <div className="divide-y divide-slate-50">
                     <InfoRow label="Name" value={proforma.customerName} />
@@ -347,6 +418,9 @@ export default function ProformaPreview({
                     <InfoRow label="Valid Until" value={proforma.validUntil ? formatDisplayDate(proforma.validUntil) : ''} />
                     <InfoRow label="Payment Method" value={proforma.paymentMethod} />
                     <InfoRow label="Revision" value={proforma.revisionNo ? `v${proforma.revisionNo}` : ''} />
+                    {proforma.issuedAt && <InfoRow label="Issued By" value={[proforma.issuedBy, formatDisplayDate(proforma.issuedAt)].filter(Boolean).join(' · ')} />}
+                    {proforma.cancelledAt && <InfoRow label="Cancelled By" value={[proforma.cancelledBy, formatDisplayDate(proforma.cancelledAt)].filter(Boolean).join(' · ')} />}
+                    {proforma.cancellationReason && <InfoRow label="Cancellation Reason" value={proforma.cancellationReason} />}
                 </div>
             </RailCard>
 
@@ -367,9 +441,17 @@ export default function ProformaPreview({
 
     const mobileActionBar = proforma && (
         <div className="flex items-center gap-2">
+            {canIssue && (
+                <button onClick={() => openStep('issue')} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold">
+                    <Send size={14} /> Issue
+                </button>
+            )}
             {canPrint && (
-                <button onClick={() => onPrint?.(proforma)} disabled={isPrinting} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
-                    <Printer size={14} /> Print
+                <button onClick={() => onPrint?.(proforma)} disabled={isPrinting} className={canIssue
+                    ? 'h-10 w-10 border border-slate-300 rounded-md bg-white text-slate-700 flex items-center justify-center disabled:opacity-50'
+                    : 'flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50'}
+                    aria-label="Print">
+                    <Printer size={14} /> {!canIssue && 'Print'}
                 </button>
             )}
             {canEmail && (
@@ -382,19 +464,37 @@ export default function ProformaPreview({
                     <Edit size={15} />
                 </button>
             )}
+            {canCancel && (
+                <button onClick={() => openStep('cancel')} aria-label="Cancel proforma" className="h-10 w-10 border border-red-200 rounded-md bg-white text-red-600 flex items-center justify-center">
+                    <Ban size={15} />
+                </button>
+            )}
         </div>
     );
 
     return (
-        <RecordPreviewShell
-            loadState={loadState}
-            onBack={onBack}
-            onRetry={fetchProforma}
-            headerContent={headerContent}
-            summaryContent={summaryContent}
-            primaryContent={primaryContent}
-            rightRail={rightRail}
-            mobileActionBar={mobileActionBar}
-        />
+        <>
+            <RecordPreviewShell
+                loadState={loadState}
+                onBack={onBack}
+                onRetry={() => fetchProforma()}
+                headerContent={headerContent}
+                summaryContent={summaryContent}
+                primaryContent={primaryContent}
+                rightRail={rightRail}
+                mobileActionBar={mobileActionBar}
+            />
+            {step && proforma && (
+                <ProformaWorkflowDialog
+                    key={`${proforma.id}-${step}`}
+                    kind={step}
+                    proforma={proforma}
+                    busy={stepBusy}
+                    error={stepError}
+                    onCancel={closeStep}
+                    onConfirm={runStep}
+                />
+            )}
+        </>
     );
 }

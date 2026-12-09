@@ -193,6 +193,9 @@ public class BinStockService {
                         .sumReservedQtyInDispatchedNotesByBinForProducts(nonBatchProductIds, binId));
 
         Map<Long, Integer> remainingReservedByProduct = new HashMap<>();
+        // Delivery-note lines that name this bin: the only non-batch reservation that is held in
+        // a specific bin. Everything else above is a warehouse-level claim.
+        Map<Long, Integer> remainingPinnedByProduct = new HashMap<>();
         for (Long productId : nonBatchProductIds) {
             List<Object[]> warehouseBinRows = warehouseBinRowsByProduct.getOrDefault(productId, List.of());
             int warehouseSoReserved = soReservedByProductAndWarehouse
@@ -205,6 +208,7 @@ public class BinStockService {
             int binDnReserved = safeInt(binDnReservedByProduct.get(productId));
             remainingReservedByProduct.put(productId,
                     allocatedSoReserved + allocatedUnassignedDnReserved + binDnReserved);
+            remainingPinnedByProduct.put(productId, binDnReserved);
         }
 
         // Build a set of "productId|batchNumber" identities that have at least one
@@ -246,16 +250,22 @@ public class BinStockService {
             }
 
             int rowReserved;
+            int rowPinned;
             if (product != null && product.isBatch()) {
                 // Each per-unit batch row maps to exactly one BatchMaster record.
                 // BatchMaster.status=RESERVED is authoritative — no greedy heuristic needed.
                 rowReserved = reservedBatchNumbers.contains(batchNumber) ? 1 : 0;
+                rowPinned = rowReserved;
             } else {
                 int remainingReserved = remainingReservedByProduct.getOrDefault(productId, 0);
                 rowReserved = Math.min(binOnHand, Math.max(remainingReserved, 0));
                 remainingReservedByProduct.put(productId, remainingReserved - rowReserved);
+                int remainingPinned = remainingPinnedByProduct.getOrDefault(productId, 0);
+                rowPinned = Math.min(binOnHand, Math.max(remainingPinned, 0));
+                remainingPinnedByProduct.put(productId, remainingPinned - rowPinned);
             }
             response.setReservedQuantity(rowReserved);
+            response.setBinPinnedReservedQuantity(Math.max(0, rowPinned));
             resultList.add(response);
         }
 

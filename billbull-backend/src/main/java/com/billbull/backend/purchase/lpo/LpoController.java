@@ -1,5 +1,6 @@
 package com.billbull.backend.purchase.lpo;
 
+import com.billbull.backend.settings.email.DocumentEmailSender;
 import java.util.List;
 import java.util.Map;
 
@@ -22,12 +23,97 @@ public class LpoController {
     private final LpoService service;
     private final AuditLogService auditLogService;
     private final ModulePermissionService modulePermissionService;
+    private final DocumentEmailSender emailSender;
 
     public LpoController(LpoService service, AuditLogService auditLogService,
                          ModulePermissionService modulePermissionService) {
+        this(service, auditLogService, modulePermissionService, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public LpoController(LpoService service, AuditLogService auditLogService,
+                         ModulePermissionService modulePermissionService,
+                         DocumentEmailSender emailSender) {
         this.service = service;
         this.auditLogService = auditLogService;
         this.modulePermissionService = modulePermissionService;
+        this.emailSender = emailSender;
+    }
+
+    private LpoSuggestionService suggestionService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSuggestionService(LpoSuggestionService suggestionService) {
+        this.suggestionService = suggestionService;
+    }
+
+    /* ================= SEND TO VENDOR ================= */
+
+    /**
+     * Emails the LPO to the vendor: the message as the body and the frontend's print HTML
+     * ({@code pdfHtml}) as the PDF attachment, like the sales documents' send-email.
+     * Only an approved LPO is sent. Unless {@code markSent} is false, an APPROVED LPO then
+     * becomes SENT_TO_VENDOR (stamped EMAIL); the email is already out if that step fails.
+     */
+    @PostMapping("/{id}/send-email")
+    @PreAuthorize("isAuthenticated()")
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<?> sendEmail(@PathVariable Long id,
+                                       @RequestBody(required = false) Map<String, Object> body,
+                                       org.springframework.security.core.Authentication auth) {
+        modulePermissionService.requireCanExport(MODULE);
+        if (emailSender == null) {
+            return ResponseEntity.internalServerError().body("Email is not configured on this server");
+        }
+        try {
+            Lpo lpo = service.getForVendorEmail(id);
+            String toEmail = body != null ? (String) body.get("toEmail") : null;
+            String subject = body != null ? (String) body.get("subject") : null;
+            String htmlBody = body != null ? (String) body.get("htmlBody") : null;
+            List<Map<String, String>> inlineAttachments = body != null
+                    ? (List<Map<String, String>>) body.get("inlineAttachments") : null;
+            boolean markSent = body == null || !Boolean.FALSE.equals(body.get("markSent"));
+
+            String num = lpo.getLpoNumber() != null ? lpo.getLpoNumber() : ("LPO-" + id);
+            if (subject == null || subject.isBlank()) {
+                subject = "Purchase Order " + num + " from " + emailSender.getFromNameForBranch(lpo.getBranchId());
+            }
+            DocumentEmailSender.PdfAttachment pdf = DocumentEmailSender.PdfAttachment.fromRequest(
+                    body, num, "Purchase-Order-" + id);
+            emailSender.send(toEmail, subject, htmlBody, inlineAttachments, lpo.getBranchId(), pdf);
+
+            boolean statusChanged = false;
+            String note = "";
+            if (markSent) {
+                try {
+                    statusChanged = service.markSentToVendor(id, auth != null ? auth.getName() : null,
+                            "EMAIL", toEmail);
+                } catch (RuntimeException e) {
+                    note = " (status not updated: " + e.getMessage() + ")";
+                }
+            }
+            return ResponseEntity.ok(Map.of(
+                    "message", "Email sent successfully to " + toEmail + note,
+                    "markedSent", statusChanged));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body("Failed to send email: " + e.getMessage());
+        }
+    }
+
+    /** Marks an APPROVED LPO as sent to the vendor without emailing it (handed over another way). */
+    @PostMapping("/{id}/send-to-vendor")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> markSentToVendor(@PathVariable Long id,
+                                                 org.springframework.security.core.Authentication auth) {
+        modulePermissionService.requireCanEdit(MODULE);
+        if (!service.markSentToVendor(id, auth != null ? auth.getName() : null, "MANUAL", null)) {
+            throw new IllegalStateException("This LPO has already been sent to the vendor");
+        }
+        return ResponseEntity.ok().build();
     }
 
     /* CREATE */
@@ -87,9 +173,13 @@ public class LpoController {
 
     @GetMapping("/counts")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<Map<String, Long>> counts() {
+    public ResponseEntity<Map<String, Long>> counts(
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate dateFrom,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate dateTo,
+            @RequestParam(required = false) String vendor) {
         modulePermissionService.requireCanView(MODULE);
-        return ResponseEntity.ok(service.statusCounts());
+        return ResponseEntity.ok(service.statusCounts(search, dateFrom, dateTo, vendor));
     }
 
     /* READ SINGLE */
@@ -174,12 +264,12 @@ public class LpoController {
         return ResponseEntity.ok().build();
     }
 
-    /* Suggestions (safe placeholder) */
+    /* Auto-generated reorder suggestions, one per vendor (see LpoSuggestionService) */
     @GetMapping("/suggestions")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<String>> suggestions() {
+    public ResponseEntity<List<LpoSuggestionResponse>> suggestions() {
         modulePermissionService.requireCanView(MODULE);
-        return ResponseEntity.ok(List.of());
+        return ResponseEntity.ok(suggestionService != null ? suggestionService.getSuggestions() : List.of());
     }
 
     @PostMapping("/{id}/post-stock")

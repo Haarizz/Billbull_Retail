@@ -1,26 +1,30 @@
 import { formatDisplayDate } from '@billbull/shared/utils/dateUtils';
 
 // Builds a GRN receipt/QC timeline from data already on the fetched entity:
-// created → QC submitted → QC completed → posted. No fabricated events.
+// created → QC submitted → QC approved / sent back → posted. Only stamped events
+// are shown (V166 stamps; GRNs processed before that show what is known).
 export function buildGrnTimeline(grn) {
     if (!grn) return [];
     const events = [];
     const s = String(grn.status || '').toUpperCase();
 
-    if (grn.createdAt || grn.date || grn.grnDate) {
-        events.push({ key: 'created', label: 'GRN Created', date: grn.createdAt || grn.date || grn.grnDate, by: grn.createdBy || null });
+    const createdAt = grn.createdAt || grn.date || grn.grnDate;
+    if (createdAt) {
+        events.push({ key: 'created', label: 'GRN Created', date: createdAt, by: grn.createdBy || null });
     }
 
-    if (grn.qcSubmittedAt || ['QC_PENDING', 'QC_COMPLETED', 'POSTED'].includes(s)) {
-        events.push({ key: 'qc-submitted', label: 'Submitted for QC', date: grn.qcSubmittedAt || null, by: grn.qcSubmittedBy || null });
+    if (grn.qcSubmittedAt) {
+        events.push({ key: 'qc-submitted', label: 'Submitted for QC', date: grn.qcSubmittedAt, by: grn.qcSubmittedBy || null });
     }
 
-    if (grn.qcCompletedAt || ['QC_COMPLETED', 'POSTED'].includes(s)) {
-        events.push({ key: 'qc-completed', label: 'QC Completed', date: grn.qcCompletedAt || null, by: grn.qcApprovedBy || null });
+    if (grn.qcDecidedAt) {
+        events.push(grn.qcRejected
+            ? { key: 'qc-rejected', label: 'QC Rejected — sent back to draft', date: grn.qcDecidedAt, by: grn.qcDecidedBy || null, remarks: grn.qcRemarks }
+            : { key: 'qc-approved', label: 'QC Approved', date: grn.qcDecidedAt, by: grn.qcDecidedBy || null, remarks: grn.qcRemarks });
     }
 
-    if (grn.postedAt || s === 'POSTED') {
-        events.push({ key: 'posted', label: 'Posted to Stock', date: grn.postedAt || grn.updatedAt || null, by: grn.postedBy || null });
+    if (grn.postedAt || (s === 'POSTED' && !grn.postedAt && grn.updatedAt)) {
+        events.push({ key: 'posted', label: 'Posted to Stock', date: grn.postedAt || grn.updatedAt, by: grn.postedBy || null });
     }
 
     if (s === 'REVERSED') {

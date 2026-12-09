@@ -1,12 +1,17 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
     X, Edit, Printer, Clock, Building2, Warehouse as WarehouseIcon,
-    Link2, Package, ClipboardCheck,
+    Link2, Package, ClipboardCheck, Download, Trash2, Send, Check, PackageCheck,
+    Receipt, ExternalLink,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import RecordPreviewShell from '../../Sales/components/RecordPreviewShell';
 import GrnItemsTable from './GrnItemsTable';
 import { OverflowMenu, MenuItem, CopyField, InfoRow, RailCard, SummaryStrip } from './previewParts';
-import { getGrnById } from '../../../api/grnApi';
+import {
+    GrnApprovalWorkflowCard, GrnNextStepStrip, GrnDecisionDialog, isFullyInvoiced,
+} from './GrnApprovalWorkflow';
+import { getGrnById, submitGrnForQc, approveGrnQc, rejectGrnQc, postGrn, deleteGrn } from '../../../api/grnApi';
 import { getGrnStatusBadge, getInvStatusBadge, resolveGrnSourceType } from '../utils/grnStatusBadge';
 import { getAvailableGrnActions } from '../utils/grnActionRules';
 import { buildGrnTimeline } from '../utils/buildGrnTimeline';
@@ -19,10 +24,18 @@ const num = (v) => Number(v ?? 0);
 const acceptedOf = (it) => it.acceptedQty ?? it.accepted ?? it.receivedQty ?? it.received ?? 0;
 const rejectedOf = (it) => it.rejectedQty ?? it.rejected ?? 0;
 const receivedOf = (it) => it.receivedQty ?? it.received ?? 0;
+const errorMessage = (err, fallback) => err?.response?.data?.message || err?.message || fallback;
 
-// Read-only Transaction Preview for a Goods Receipt Note — receipt/QC-centric
-// (the purchase analog of the Delivery Note preview): summary tiles carry
-// received/accepted/rejected/value, and the workspace tab is a QC timeline.
+// Invoice pill from the invoices actually raised against this GRN.
+function invoiceStatusOf(grn) {
+    const invoices = grn?.invoices || [];
+    if (invoices.length === 0) return grn?.invStatus || null;
+    return isFullyInvoiced(grn) ? 'Fully Invoiced' : 'Partially Invoiced';
+}
+
+// Transaction Preview for a Goods Receipt Note — receipt/QC-centric. Shows the
+// QC approval workflow and runs its steps (submit → approve/reject → post →
+// invoice) in place; edit/print/download/delete are delegated to the GRN page.
 export default function GrnPreview({
     grnId,
     vendorsList = [],
@@ -30,11 +43,17 @@ export default function GrnPreview({
     onBack,
     onEdit,
     onPrint,
+    onDownload,
+    onCreateInvoice,
+    onOpenLpo,
+    onChanged,
     isPrinting = false,
 }) {
     const [grn, setGrn] = useState(null);
     const [loadState, setLoadState] = useState('loading');
-    const { canEdit } = usePermission('PURCHASES');
+    const [dialog, setDialog] = useState(null); // 'submit' | 'approve' | 'reject' | 'post'
+    const [busy, setBusy] = useState(false);
+    const { canEdit, canDelete } = usePermission('PURCHASES');
 
     const fetchGrn = useCallback(async () => {
         if (!grnId) return;
@@ -62,39 +81,110 @@ export default function GrnPreview({
         [grn, vendorsList]
     );
 
-    const actions = useMemo(() => getAvailableGrnActions(grn?.status), [grn?.status]);
-    const canEditGrn = canEdit && actions.edit;
-    const canPrint = actions.print;
+    const actions = useMemo(
+        () => getAvailableGrnActions(grn?.status, { fullyInvoiced: isFullyInvoiced(grn) }),
+        [grn]
+    );
 
     if (!grnId) return null;
 
+    const canEditGrn = canEdit && actions.edit;
+    const canDeleteGrn = (canDelete ?? canEdit) && actions.delete;
+    const canAct = canEdit; // QC decisions and posting need edit rights (backend: requireCanEdit)
+
     const statusBadge = grn ? getGrnStatusBadge(grn.status) : null;
-    const invBadge = grn ? getInvStatusBadge(grn.invStatus) : null;
+    const invoiceStatus = grn ? invoiceStatusOf(grn) : null;
+    const invBadge = invoiceStatus ? getInvStatusBadge(invoiceStatus) : null;
     const sourceType = grn ? resolveGrnSourceType(grn) : null;
     const currency = grnCurrency;
 
     const grnNo = grn?.grnNo || grn?.idDisplay || grn?.grnNumber;
     const grnDate = grn?.date || grn?.grnDate;
     const vendorName = grn?.vendor || grn?.vendorName;
+    const warehouseName = grn?.warehouseName || grn?.warehouse;
     const items = (grn?.items) || [];
     const lineCount = items.length;
     const totalReceived = items.reduce((s, i) => s + num(receivedOf(i)), 0);
     const totalAccepted = items.reduce((s, i) => s + num(acceptedOf(i)), 0);
     const totalRejected = items.reduce((s, i) => s + num(rejectedOf(i)), 0);
-    const totalValue = num(grn?.value ?? grn?.totalValue);
+    // Detail DTO carries grandTotal (incl. tax, same as the GRN list); list rows carry value.
+    const totalValue = num(grn?.grandTotal ?? grn?.value ?? grn?.totalValue);
+    const packages = grn?.packageCount ?? grn?.packages;
+    const lpoNumber = grn?.lpoNumber && grn.lpoNumber !== '-' ? grn.lpoNumber : null;
+    const manualRef = !lpoNumber && grn?.docRef && !['Manual', '(Link-Lost)'].includes(grn.docRef) ? grn.docRef : null;
 
-    const notes = grn?.qcRemarks || grn?.remarks || grn?.notes || '';
+    const notes = grn?.remarks || grn?.notes || '';
 
-    const relatedDocs = grn ? [
-        (grn.lpoNumber && grn.lpoNumber !== '-') && { label: 'LPO', ref: grn.lpoNumber },
-        grn.invoiceNumber && { label: 'Purchase Invoice', ref: grn.invoiceNumber },
-    ].filter(Boolean) : [];
+    // ---- workflow step execution (stays on this preview, then refreshes) ----
+    const runStep = async (mode, remarks) => {
+        if (!grn?.id) return;
+        setBusy(true);
+        try {
+            if (mode === 'submit') {
+                await submitGrnForQc(grn.id);
+                toast.success(`${grnNo} submitted for QC.`);
+            } else if (mode === 'approve') {
+                await approveGrnQc(grn.id, remarks);
+                toast.success(`QC approved for ${grnNo}. It can now be posted to stock.`);
+            } else if (mode === 'reject') {
+                await rejectGrnQc(grn.id, remarks);
+                toast.success(`${grnNo} sent back to draft.`);
+            } else if (mode === 'post') {
+                await postGrn(grn.id);
+                toast.success(`${grnNo} posted. Stock has been added to ${warehouseName || 'the warehouse'}.`);
+            }
+            setDialog(null);
+            await fetchGrn();
+            onChanged?.();
+        } catch (err) {
+            toast.error(errorMessage(err, 'Action failed.'));
+            // Someone else may have moved it on — show the current state.
+            if (err?.response?.status === 409) { setDialog(null); await fetchGrn(); onChanged?.(); }
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleDelete = async () => {
+        if (!grn?.id) return;
+        if (!window.confirm(`Delete ${grnNo}? This cannot be undone.`)) return;
+        setBusy(true);
+        try {
+            await deleteGrn(grn.id);
+            toast.success(`${grnNo} deleted.`);
+            onChanged?.();
+            onBack?.();
+        } catch (err) {
+            toast.error(errorMessage(err, 'Failed to delete GRN.'));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    // The one action that moves the GRN forward, shown as the primary button.
+    const primary = (() => {
+        if (!grn || !canAct) return null;
+        if (actions.submitQc) return { label: 'Submit for QC', icon: Send, onClick: () => setDialog('submit') };
+        if (actions.approveQc) return { label: 'Approve QC', icon: Check, onClick: () => setDialog('approve'), tone: 'emerald' };
+        if (actions.post) return { label: 'Post to Stock', icon: PackageCheck, onClick: () => setDialog('post') };
+        if (actions.createInvoice && onCreateInvoice) return { label: 'Create Invoice', icon: Receipt, onClick: () => onCreateInvoice(grn) };
+        return null;
+    })();
+
+    const primaryClass = primary?.tone === 'emerald'
+        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+        : 'bg-[#F5C742] hover:bg-[#E5B732] text-slate-900';
 
     const secondaryActions = (
         <>
             {canEditGrn && <MenuItem onClick={() => onEdit?.(grn)} icon={Edit}>Edit</MenuItem>}
+            {actions.rejectQc && canAct && <MenuItem onClick={() => setDialog('reject')} icon={X} danger>Reject QC</MenuItem>}
+            {actions.download && onDownload && <MenuItem onClick={() => onDownload(grn)} icon={Download}>Download PDF</MenuItem>}
+            {lpoNumber && onOpenLpo && <MenuItem onClick={() => onOpenLpo(lpoNumber)} icon={ExternalLink}>Open LPO {lpoNumber}</MenuItem>}
+            {canDeleteGrn && <MenuItem onClick={handleDelete} icon={Trash2} danger disabled={busy}>Delete</MenuItem>}
         </>
     );
+    const hasSecondary = canEditGrn || (actions.rejectQc && canAct) || (actions.download && onDownload) || (lpoNumber && onOpenLpo) || canDeleteGrn;
 
     const headerContent = grn && (
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm px-4 md:px-5 py-3.5">
@@ -115,32 +205,49 @@ export default function GrnPreview({
                         </span>
                         <span className="text-slate-300">•</span>
                         <span className="flex items-center gap-1 whitespace-nowrap"><Clock size={11} className="text-slate-400" /> {formatDisplayDate(grnDate)}</span>
-                        {(grn.warehouse || grn.warehouseName) && <><span className="text-slate-300">•</span><span className="flex items-center gap-1 whitespace-nowrap"><WarehouseIcon size={11} className="text-slate-400" /> {grn.warehouse || grn.warehouseName}</span></>}
+                        {warehouseName && <><span className="text-slate-300">•</span><span className="flex items-center gap-1 whitespace-nowrap"><WarehouseIcon size={11} className="text-slate-400" /> {warehouseName}</span></>}
                         {sourceType?.ref && <><span className="text-slate-300">•</span><span className="whitespace-nowrap font-mono">{sourceType.ref}</span></>}
                     </div>
                 </div>
 
                 <div className="hidden md:flex flex-wrap items-center justify-end gap-2 shrink-0 max-w-full">
-                    {canPrint && (
-                        <button onClick={() => onPrint?.(grn)} disabled={isPrinting} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    {primary && (
+                        <button onClick={primary.onClick} disabled={busy} className={`h-8 px-3 rounded-md flex items-center gap-1.5 text-xs font-bold disabled:opacity-50 ${primaryClass}`}>
+                            <primary.icon size={13} /> {primary.label}
+                        </button>
+                    )}
+                    {actions.rejectQc && canAct && (
+                        <button onClick={() => setDialog('reject')} disabled={busy} className="h-8 px-3 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-600 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                            <X size={13} /> Reject QC
+                        </button>
+                    )}
+                    {actions.print && (
+                        <button onClick={() => onPrint?.(grn)} disabled={isPrinting}
+                            className={`h-8 px-3 rounded-md flex items-center gap-1.5 text-xs disabled:opacity-50 ${primary
+                                ? 'border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-medium'
+                                : 'bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 font-bold'}`}>
                             <Printer size={13} /> Print
                         </button>
                     )}
                     <div className="hidden xl:flex items-center gap-2">
+                        {actions.download && onDownload && (
+                            <button onClick={() => onDownload(grn)} title="Download PDF" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium">
+                                <Download size={13} /> PDF
+                            </button>
+                        )}
                         {canEditGrn && (
                             <button onClick={() => onEdit?.(grn)} title="Edit GRN" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium">
                                 <Edit size={13} /> Edit
                             </button>
                         )}
                     </div>
-                    {canEditGrn && (
-                        <div className="xl:hidden"><OverflowMenu>{secondaryActions}</OverflowMenu></div>
-                    )}
+                    {hasSecondary && <OverflowMenu>{secondaryActions}</OverflowMenu>}
                     <button onClick={onBack} aria-label="Close preview" className="group h-8 w-8 rounded-md border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-500 flex items-center justify-center transition-colors">
                         <X size={15} />
                     </button>
                 </div>
             </div>
+            <GrnNextStepStrip grn={grn} />
         </div>
     );
 
@@ -154,8 +261,8 @@ export default function GrnPreview({
             node: <span className={`text-sm font-bold tabular-nums ${totalRejected > 0 ? 'text-red-500' : 'text-slate-800'}`}>{totalRejected}</span>,
             tint: totalRejected > 0 ? 'bg-red-50/50 border-red-100' : undefined,
         },
-        { label: 'Packages', node: <span className="text-sm font-bold text-slate-800 tabular-nums">{grn?.packages ?? '—'}</span> },
-        { label: 'Warehouse', node: <span className="text-sm font-bold text-slate-800 truncate">{grn?.warehouse || grn?.warehouseName || '—'}</span> },
+        { label: 'Packages', node: <span className="text-sm font-bold text-slate-800 tabular-nums">{packages ?? '—'}</span> },
+        { label: 'Warehouse', node: <span className="text-sm font-bold text-slate-800 truncate">{warehouseName || '—'}</span> },
     ];
 
     const summaryContent = grn && <SummaryStrip tiles={summaryTiles} />;
@@ -181,10 +288,11 @@ export default function GrnPreview({
                     <ol className="space-y-2.5">
                         {timeline.map((ev) => (
                             <li key={ev.key} className="flex items-start gap-3 text-xs">
-                                <span className="mt-1 w-2 h-2 rounded-full bg-[#F5C742] shrink-0" />
+                                <span className={`mt-1 w-2 h-2 rounded-full shrink-0 ${ev.key === 'qc-rejected' ? 'bg-red-500' : 'bg-[#F5C742]'}`} />
                                 <div className="min-w-0">
                                     <div className="font-medium text-slate-700 wrap-break-word">{ev.label}</div>
                                     <div className="text-slate-400">{ev._display || formatDisplayDate(ev.date)}{ev.by ? ` · ${ev.by}` : ''}</div>
+                                    {ev.remarks && <div className="mt-0.5 text-[11px] italic text-slate-500 wrap-break-word">“{ev.remarks}”</div>}
                                 </div>
                             </li>
                         ))}
@@ -196,35 +304,63 @@ export default function GrnPreview({
 
     const primaryContent = grn && (<>{itemsTable}{tabbedContent}</>);
 
+    const invoices = grn?.invoices || [];
+
     const rightRail = grn && (
         <>
+            <GrnApprovalWorkflowCard
+                grn={grn}
+                canAct={canAct}
+                busy={busy}
+                onApproveQc={() => setDialog('approve')}
+                onRejectQc={() => setDialog('reject')}
+                onPost={() => setDialog('post')}
+            />
+
             <RailCard title="Vendor Information" icon={Building2} collapsible defaultOpen>
                 <div className="divide-y divide-slate-50">
                     <InfoRow label="Name" value={vendorName} />
-                    <InfoRow label="Code" value={grn.vendorCode || vendor?.code} copyable copyLabel="Vendor Code" />
-                    <InfoRow label="Phone" value={vendor?.phone || vendor?.mobile} />
+                    <InfoRow label="Code" value={grn.vendorCode || vendor?.code || vendor?.vendorCode} copyable copyLabel="Vendor Code" />
+                    <InfoRow label="Phone" value={vendor?.phone || vendor?.mobile || vendor?.contactNumber} />
                     <InfoRow label="Email" value={vendor?.email} />
-                    <InfoRow label="VAT / TRN" value={vendor?.trn || vendor?.vatNumber} copyable copyLabel="TRN" />
+                    <InfoRow label="VAT / TRN" value={vendor?.trn || vendor?.vatNumber || vendor?.taxRegistrationNumber} copyable copyLabel="TRN" />
                 </div>
             </RailCard>
 
             <RailCard title="Receipt Details" icon={Package} collapsible defaultOpen>
                 <div className="divide-y divide-slate-50">
-                    <InfoRow label="Warehouse" value={grn.warehouse || grn.warehouseName} />
-                    <InfoRow label="Packages" value={grn.packages} />
-                    <InfoRow label="Invoice Status" value={grn.invStatus} />
-                    <InfoRow label="Delivery Note Ref" value={grn.deliveryNoteRef || grn.dnRef} />
-                    <InfoRow label="Vehicle" value={grn.vehicleNo} />
+                    <InfoRow label="Warehouse" value={warehouseName} />
+                    <InfoRow label="Branch" value={grn.branchName} />
+                    <InfoRow label="Packages" value={packages} />
+                    <InfoRow label="Received By" value={grn.receivedBy} />
+                    <InfoRow label="Checked By" value={grn.checkedBy} />
+                    {manualRef && <InfoRow label="Reference" value={manualRef} copyable copyLabel="Reference" />}
+                    <InfoRow label="Invoice Status" value={invoiceStatus || 'Not Invoiced'} />
                 </div>
             </RailCard>
 
-            {relatedDocs.length > 0 && (
+            {(lpoNumber || invoices.length > 0) && (
                 <RailCard title="Related Documents" icon={Link2} collapsible defaultOpen>
                     <div className="flex flex-wrap gap-1.5">
-                        {relatedDocs.map((d) => (
-                            <span key={d.label} className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[10px] text-slate-600 max-w-full" title={`${d.label}: ${d.ref}`}>
-                                <span className="text-slate-400 shrink-0">{d.label}:</span>
-                                <span className="font-medium text-slate-700 truncate">{d.ref}</span>
+                        {lpoNumber && (
+                            onOpenLpo ? (
+                                <button type="button" onClick={() => onOpenLpo(lpoNumber)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[10px] text-blue-700 max-w-full" title={`Open LPO ${lpoNumber}`}>
+                                    <span className="text-blue-400 shrink-0">LPO:</span>
+                                    <span className="font-medium truncate">{lpoNumber}</span>
+                                    <ExternalLink size={10} className="shrink-0" />
+                                </button>
+                            ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[10px] text-slate-600">
+                                    <span className="text-slate-400">LPO:</span><span className="font-medium text-slate-700">{lpoNumber}</span>
+                                </span>
+                            )
+                        )}
+                        {invoices.map((inv) => (
+                            <span key={inv.id} className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[10px] text-slate-600 max-w-full" title={`Purchase Invoice ${inv.invoiceNumber} (${inv.status})`}>
+                                <span className="text-slate-400 shrink-0">Invoice:</span>
+                                <span className="font-medium text-slate-700 truncate">{inv.invoiceNumber}</span>
+                                <span className="text-slate-400 lowercase">· {String(inv.status || '').replace(/_/g, ' ')}</span>
                             </span>
                         ))}
                     </div>
@@ -232,7 +368,7 @@ export default function GrnPreview({
             )}
 
             {notes && (
-                <RailCard title="QC / Remarks" icon={ClipboardCheck} collapsible defaultOpen={false}>
+                <RailCard title="Remarks" icon={ClipboardCheck} collapsible defaultOpen={false}>
                     <div className="text-xs text-slate-700 whitespace-pre-wrap">{notes}</div>
                 </RailCard>
             )}
@@ -241,29 +377,44 @@ export default function GrnPreview({
 
     const mobileActionBar = grn && (
         <div className="flex items-center gap-2">
-            {canPrint && (
+            {primary ? (
+                <button onClick={primary.onClick} disabled={busy} className={`flex-1 h-10 rounded-md flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50 ${primaryClass}`}>
+                    <primary.icon size={14} /> {primary.label}
+                </button>
+            ) : actions.print && (
                 <button onClick={() => onPrint?.(grn)} disabled={isPrinting} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
                     <Printer size={14} /> Print
                 </button>
             )}
-            {canEditGrn && (
-                <button onClick={() => onEdit?.(grn)} aria-label="Edit" className="h-10 w-10 border border-slate-300 rounded-md bg-white text-slate-700 flex items-center justify-center">
-                    <Edit size={15} />
+            {primary && actions.print && (
+                <button onClick={() => onPrint?.(grn)} disabled={isPrinting} aria-label="Print" className="h-10 w-10 border border-slate-300 rounded-md bg-white text-slate-700 flex items-center justify-center">
+                    <Printer size={15} />
                 </button>
             )}
+            {hasSecondary && <OverflowMenu>{secondaryActions}</OverflowMenu>}
         </div>
     );
 
     return (
-        <RecordPreviewShell
-            loadState={loadState}
-            onBack={onBack}
-            onRetry={fetchGrn}
-            headerContent={headerContent}
-            summaryContent={summaryContent}
-            primaryContent={primaryContent}
-            rightRail={rightRail}
-            mobileActionBar={mobileActionBar}
-        />
+        <>
+            <RecordPreviewShell
+                loadState={loadState}
+                onBack={onBack}
+                onRetry={fetchGrn}
+                headerContent={headerContent}
+                summaryContent={summaryContent}
+                primaryContent={primaryContent}
+                rightRail={rightRail}
+                mobileActionBar={mobileActionBar}
+            />
+            <GrnDecisionDialog
+                key={dialog || 'none'}
+                mode={dialog}
+                grnNo={grnNo}
+                busy={busy}
+                onCancel={() => setDialog(null)}
+                onConfirm={(remarks) => runStep(dialog, remarks)}
+            />
+        </>
     );
 }

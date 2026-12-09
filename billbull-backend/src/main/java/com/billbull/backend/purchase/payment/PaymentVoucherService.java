@@ -202,6 +202,14 @@ public class PaymentVoucherService {
         return result;
     }
 
+    /** Every voucher linked to one purchase invoice, newest first. Empty for a null id. */
+    public java.util.List<PaymentVoucher> getVouchersForInvoice(Long invoiceId) {
+        if (invoiceId == null) {
+            return java.util.List.of();
+        }
+        return repository.findByInvoiceIdOrderByPaymentDateDescIdDesc(invoiceId);
+    }
+
     public BigDecimal getReservedChequeAmountForInvoice(Long invoiceId, Long excludeVoucherId) {
         if (invoiceId == null) return BigDecimal.ZERO;
         BigDecimal reserved = repository.sumReservedChequeAmountByInvoiceId(invoiceId, excludeVoucherId);

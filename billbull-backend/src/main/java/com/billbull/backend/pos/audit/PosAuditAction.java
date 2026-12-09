@@ -99,5 +99,13 @@ public enum PosAuditAction {
     /** A stored offline sale was held or blocked for supervisor review. */
     OFFLINE_SALE_HELD,
     /** An offline record was refused before storage (bad signature, wrong tenant/branch, ...). */
-    OFFLINE_SALE_REJECTED
+    OFFLINE_SALE_REJECTED,
+    /** A supervisor ordered a held or blocked offline sale to be posted. */
+    OFFLINE_SALE_APPROVED,
+    /** A supervisor closed a held or blocked offline sale without posting it. */
+    OFFLINE_SALE_RESOLVED,
+    /** An administrator enrolled a store hub (public key only). */
+    OFFLINE_HUB_ENROLLED,
+    /** An administrator revoked a store hub. */
+    OFFLINE_HUB_REVOKED
 }

@@ -101,6 +101,7 @@ import {
     cancelDeliveryNote
 } from "../../api/deliveryNoteApi";
 import { getSalesSettings } from '@billbull/shared/api/salesSettingsApi';
+import { salesCostDisplay } from '@billbull/shared/utils/costCode';
 import { isAutoNumberingEnabled } from '../../utils/salesNumbering';
 
 // âœ… PRODUCT SELECTOR
@@ -1287,23 +1288,25 @@ const DeliveryNote = () => {
             }
         } catch (e) {
             console.error(e);
-            alert("Failed to change status");
+            alert(e?.response?.data?.message || "Failed to change status");
         }
     };
 
     const handleCancel = async () => {
         if (!currentDnId) return;
-        if (!window.confirm("Are you sure you want to CANCEL this Delivery Note? This will release reserved stock.")) return;
+        const reason = window.prompt("Cancel this Delivery Note? Reserved stock is released (and for a delivered note, stock and revenue are reversed).\n\nReason for cancelling:");
+        if (reason === null) return;
+        if (!reason.trim()) { alert("A reason is required to cancel a Delivery Note."); return; }
 
         try {
-            await cancelDeliveryNote(currentDnId);
+            await cancelDeliveryNote(currentDnId, reason.trim());
             setIsStatusModalOpen(false);
             loadDeliveryNotes();
             setActiveTab("list");
             alert("Delivery Note cancelled successfully");
         } catch (e) {
             console.error(e);
-            alert("Failed to cancel Delivery Note");
+            alert(e?.response?.data?.message || "Failed to cancel Delivery Note");
         }
     };
 
@@ -2020,6 +2023,7 @@ const DeliveryNote = () => {
                 actionLabel="Add to Delivery Note"
                 mode="sales"
                 salesItemPricePolicy={salesSettings?.salesItemPricePolicy}
+                costDisplay={salesCostDisplay(salesSettings)}
             />
 
             {/* âœ… STOCK AVAILABILITY MODAL */}
@@ -2423,6 +2427,7 @@ const DeliveryNote = () => {
                             onPrint={(dn) => handlePreviewPrint(dn)}
                             onPrintPickList={(dn) => handlePreviewPickList(dn)}
                             onOpenEmailModal={(dn) => handlePreviewEmail(dn)}
+                            onChanged={() => loadDeliveryNotes()}
                         />
                     )}
 

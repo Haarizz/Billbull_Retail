@@ -78,6 +78,14 @@ public class ProformaService {
         this.sourceDocumentPrices = sourceDocumentPrices;
     }
 
+    /** Null in hand-built tests = no delivery-note check on cancel. */
+    private com.billbull.backend.sales.delivery.DeliveryNoteRepository deliveryNoteRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDeliveryNoteRepository(com.billbull.backend.sales.delivery.DeliveryNoteRepository deliveryNoteRepository) {
+        this.deliveryNoteRepository = deliveryNoteRepository;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setSalesSettingsService(com.billbull.backend.sales.settings.SalesSettingsService salesSettingsService) {
         this.salesSettingsService = salesSettingsService;
@@ -141,6 +149,9 @@ public class ProformaService {
 
         if (pi.getStatus() == ProformaStatus.ISSUED) {
             throw new IllegalStateException("Issued Proforma cannot be edited");
+        }
+        if (pi.getStatus() == ProformaStatus.CANCELLED) {
+            throw new IllegalStateException("Cancelled proforma " + pi.getPiNumber() + " cannot be edited.");
         }
 
         String existingPiNumber = pi.getPiNumber();
@@ -236,9 +247,15 @@ public class ProformaService {
     @CacheEvict(value = "stockAvailability", allEntries = true)
     public ProformaResponse issue(Long id) {
 
-        ProformaInvoice pi = repo.findById(id)
-                .orElseThrow(() -> new RuntimeException("Proforma not found"));
-        ownershipAccessService.assertCanAccessRecord(pi.getCreatedByUserId(), "Proforma Invoice");
+        ProformaInvoice pi = loadForWorkflow(id);
+
+        if (pi.getStatus() == ProformaStatus.ISSUED) {
+            return toResponse(pi);
+        }
+
+        if (pi.getStatus() == ProformaStatus.CANCELLED) {
+            throw new IllegalStateException("Cancelled proforma cannot be issued.");
+        }
 
         if (pi.getWarehouse() == null) {
             Warehouse defaultWarehouse = resolveDefaultWarehouse();
@@ -247,14 +264,6 @@ public class ProformaService {
                         "Default warehouse is not configured for the current branch. Set it before issuing the proforma.");
             }
             pi.setWarehouse(defaultWarehouse);
-        }
-
-        if (pi.getStatus() == ProformaStatus.ISSUED) {
-            return toResponse(pi);
-        }
-
-        if (pi.getStatus() == ProformaStatus.CANCELLED) {
-            throw new IllegalStateException("Cancelled proforma cannot be issued.");
         }
 
         BigDecimal balanceDue = pi.getBalanceDue() != null ? pi.getBalanceDue() : BigDecimal.ZERO;
@@ -270,24 +279,68 @@ public class ProformaService {
 
         pi.setStatus(ProformaStatus.ISSUED);
         pi.setIssuedAt(java.time.LocalDateTime.now());
+        pi.setIssuedBy(currentUsername());
 
         return toResponse(repo.save(pi));
     }
 
     /* ================= CANCEL ================= */
 
+    /**
+     * Cancels a draft or issued proforma, releasing an issued one's stock reservation. A reason is
+     * required. Refused once a live delivery note exists against it (the note has taken over the
+     * reservation; cancel the note first). Cancelling is final: a cancelled proforma cannot be
+     * edited, issued or delivered.
+     */
     @CacheEvict(value = "stockAvailability", allEntries = true)
-    public ProformaResponse cancel(Long id) {
-        ProformaInvoice pi = repo.findById(id)
-                .orElseThrow(() -> new RuntimeException("Proforma not found"));
-        ownershipAccessService.assertCanAccessRecord(pi.getCreatedByUserId(), "Proforma Invoice");
+    public ProformaResponse cancel(Long id, String reason) {
+        String why = reason != null ? reason.trim() : "";
+        if (why.isEmpty()) {
+            throw new IllegalArgumentException("A reason is required to cancel a proforma.");
+        }
+        if (why.length() > 1000) why = why.substring(0, 1000);
 
+        ProformaInvoice pi = loadForWorkflow(id);
         if (pi.getStatus() == ProformaStatus.CANCELLED) {
-            return toResponse(pi);
+            throw new IllegalStateException("Proforma " + pi.getPiNumber() + " is already cancelled.");
+        }
+        if (deliveryNoteRepository != null && pi.getPiNumber() != null
+                && deliveryNoteRepository.existsActiveByProformaNo(pi.getPiNumber())) {
+            throw new IllegalStateException("Proforma " + pi.getPiNumber()
+                    + " has an active delivery note. Cancel the delivery note first.");
         }
 
         pi.setStatus(ProformaStatus.CANCELLED);
+        pi.setCancelledBy(currentUsername());
+        pi.setCancelledAt(java.time.LocalDateTime.now());
+        pi.setCancellationReason(why);
         return toResponse(repo.save(pi));
+    }
+
+    /** Refuses a delivery note against a cancelled proforma. Blank / "-" numbers pass. */
+    @Transactional(readOnly = true)
+    public void assertNotCancelled(String piNumber) {
+        if (piNumber == null || piNumber.isBlank() || "-".equals(piNumber.trim())) return;
+        repo.findFirstByPiNumberOrderByIdDesc(piNumber.trim()).ifPresent(pi -> {
+            if (pi.getStatus() == ProformaStatus.CANCELLED) {
+                throw new IllegalStateException("Proforma " + pi.getPiNumber() + " is cancelled.");
+            }
+        });
+    }
+
+    /** Loads a proforma for issue/cancel with the same branch and ownership checks as get(). */
+    private ProformaInvoice loadForWorkflow(Long id) {
+        ProformaInvoice pi = repo.findById(id)
+                .orElseThrow(() -> new RuntimeException("Proforma not found"));
+        branchAccessService.assertTransactionBranchAccessible(
+                pi.getBranch() != null ? pi.getBranch().getId() : null, "Proforma Invoice");
+        ownershipAccessService.assertCanAccessRecord(pi.getCreatedByUserId(), "Proforma Invoice");
+        return pi;
+    }
+
+    private static String currentUsername() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null ? auth.getName() : "System";
     }
 
     /* ================= ENTITY BUILDER ================= */
@@ -453,6 +506,12 @@ public class ProformaService {
 
         res.setStatus(pi.getStatus());
         res.setRevisionNo(pi.getRevisionNo());
+        res.setCreatedAt(pi.getCreatedAt());
+        res.setIssuedAt(pi.getIssuedAt());
+        res.setIssuedBy(pi.getIssuedBy());
+        res.setCancelledBy(pi.getCancelledBy());
+        res.setCancelledAt(pi.getCancelledAt());
+        res.setCancellationReason(pi.getCancellationReason());
         res.setPriceLevelId(pi.getPriceLevelId());
         res.setPriceLevelName(pi.getPriceLevelName());
         res.setPriceLevelSource(pi.getPriceLevelSource());

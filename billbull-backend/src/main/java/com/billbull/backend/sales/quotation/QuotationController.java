@@ -106,6 +106,10 @@ public class QuotationController {
         } else {
             permissionService.requireCan(MODULE, "edit");
         }
+        // Saving a quotation as Approved/Rejected is an approval decision, not an edit.
+        if (service.isDecisionTransition(quotation)) {
+            permissionService.requireCan(MODULE, "approve");
+        }
         return ResponseEntity.ok(service.createOrUpdateQuotation(quotation));
     }
 
@@ -126,7 +130,7 @@ public class QuotationController {
 
         try {
             QuotationStatus enumStatus = QuotationStatus.valueOf(status);
-            return ResponseEntity.ok(service.updateStatus(id, enumStatus));
+            return ResponseEntity.ok(service.updateStatus(id, enumStatus, currentUsername()));
 
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest()
@@ -136,6 +140,57 @@ public class QuotationController {
             return ResponseEntity.status(409)
                     .body(e.getMessage());
         }
+    }
+
+    // ---------------- APPROVAL WORKFLOW (Transaction Preview) ----------------
+    // Strict transitions (409 when the quotation is not in the step's source status).
+
+    /** DRAFT → PENDING_APPROVAL. */
+    @PostMapping("/{id}/submit")
+    public ResponseEntity<Quotation> submit(@PathVariable Long id) {
+        permissionService.requireCan(MODULE, "edit");
+        Quotation saved = service.submitForApproval(id, currentUsername());
+        auditLogService.logDomainEvent("Quotation", String.valueOf(id), "SUBMITTED", saved.getQtnNo());
+        return ResponseEntity.ok(saved);
+    }
+
+    /** PENDING_APPROVAL → APPROVED; body {"remarks": "..."} is optional. */
+    @PostMapping("/{id}/approve")
+    public ResponseEntity<Quotation> approve(@PathVariable Long id,
+            @RequestBody(required = false) Map<String, String> payload) {
+        permissionService.requireCan(MODULE, "approve");
+        String remarks = payload != null ? payload.get("remarks") : null;
+        Quotation saved = service.approve(id, currentUsername(), remarks);
+        auditLogService.logDomainEvent("Quotation", String.valueOf(id), "APPROVED",
+                saved.getQtnNo() + (remarks != null && !remarks.isBlank() ? " — " + remarks.trim() : ""));
+        return ResponseEntity.ok(saved);
+    }
+
+    /** PENDING_APPROVAL → REJECTED; body {"remarks": "..."} (the reason) is required. */
+    @PostMapping("/{id}/reject")
+    public ResponseEntity<Quotation> reject(@PathVariable Long id,
+            @RequestBody(required = false) Map<String, String> payload) {
+        permissionService.requireCan(MODULE, "approve");
+        String reason = payload != null ? payload.get("remarks") : null;
+        Quotation saved = service.reject(id, currentUsername(), reason);
+        auditLogService.logDomainEvent("Quotation", String.valueOf(id), "REJECTED",
+                saved.getQtnNo() + " — " + saved.getRejectionReason());
+        return ResponseEntity.ok(saved);
+    }
+
+    /** REJECTED / EXPIRED → DRAFT, so it can be corrected and resubmitted. */
+    @PostMapping("/{id}/reopen")
+    public ResponseEntity<Quotation> reopen(@PathVariable Long id) {
+        permissionService.requireCan(MODULE, "edit");
+        Quotation saved = service.reopen(id, currentUsername());
+        auditLogService.logDomainEvent("Quotation", String.valueOf(id), "REOPENED", saved.getQtnNo());
+        return ResponseEntity.ok(saved);
+    }
+
+    private static String currentUsername() {
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null ? auth.getName() : null;
     }
 
     // ---------------- STOCK CHECK (READ-ONLY) ----------------

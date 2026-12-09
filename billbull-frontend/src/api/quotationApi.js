@@ -81,6 +81,31 @@ export const updateQuotationStatus = async (id, status) => {
 };
 
 // --------------------
+// APPROVAL WORKFLOW (Transaction Preview) — strict transitions; a 409 means the
+// quotation moved on (someone else acted). Errors keep the axios shape so callers
+// can read err.response.status / data.message.
+// --------------------
+export const submitQuotation = async (id) => {
+  const res = await api.post(`${BASE_URL}/${id}/submit`);
+  return res.data;
+};
+
+export const approveQuotation = async (id, remarks) => {
+  const res = await api.post(`${BASE_URL}/${id}/approve`, { remarks: remarks || null });
+  return res.data;
+};
+
+export const rejectQuotation = async (id, remarks) => {
+  const res = await api.post(`${BASE_URL}/${id}/reject`, { remarks });
+  return res.data;
+};
+
+export const reopenQuotation = async (id) => {
+  const res = await api.post(`${BASE_URL}/${id}/reopen`);
+  return res.data;
+};
+
+// --------------------
 // CREATE REVISION
 // --------------------
 export const createRevision = async (id, note) => {

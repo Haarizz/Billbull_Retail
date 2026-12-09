@@ -87,15 +87,27 @@ public class PurchaseInvoiceController {
 
     @PostMapping("/{id}/approve")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<PurchaseInvoiceResponse> approve(@PathVariable Long id) {
+    public ResponseEntity<PurchaseInvoiceResponse> approve(@PathVariable Long id,
+            @RequestBody(required = false) java.util.Map<String, String> payload) {
         modulePermissionService.requireCanApprove("purchases.invoice");
         String approver = SecurityContextHolder
                 .getContext()
                 .getAuthentication()
                 .getName();
 
+        String remarks = payload != null ? payload.get("remarks") : null;
         return ResponseEntity.ok(
-                service.getResponse(service.approve(id, approver).getId()));
+                service.getResponse(service.approve(id, approver, remarks).getId()));
+    }
+
+    /** Sends a pending invoice back to DRAFT; body {"remarks": "..."} (the reason) is required. */
+    @PostMapping("/{id}/reject")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<PurchaseInvoiceResponse> reject(@PathVariable Long id,
+            @RequestBody(required = false) java.util.Map<String, String> payload) {
+        modulePermissionService.requireCanApprove("purchases.invoice");
+        String username = SecurityContextHolder.getContext().getAuthentication().getName();
+        return ResponseEntity.ok(service.reject(id, username, payload != null ? payload.get("remarks") : null));
     }
 
     @PostMapping("/{id}/payment")
@@ -105,9 +117,10 @@ public class PurchaseInvoiceController {
             @RequestParam BigDecimal amount,
             @RequestParam(defaultValue = "BANK_TRANSFER") String paymentMode,
             @RequestParam(required = false) String bankAccount,
-            @RequestParam(required = false) String chequeDate) {
+            @RequestParam(required = false) String chequeDate,
+            @RequestParam(required = false) String reference) {
         return ResponseEntity.ok(
-                service.getResponse(service.recordPayment(id, amount, paymentMode, bankAccount, chequeDate).getId()));
+                service.getResponse(service.recordPayment(id, amount, paymentMode, bankAccount, chequeDate, reference).getId()));
     }
 
     /** Where each line would be put away, for the invoice editor. Read-only. */

@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
     X, Edit, Printer, Mail, Copy, Clock, User, Truck, Warehouse as WarehouseIcon,
-    Building2, Link2, MoreHorizontal, ChevronDown, ClipboardList,
+    Building2, Link2, MoreHorizontal, ChevronDown, ClipboardList, PackageCheck, Ban,
 } from 'lucide-react';
 import RecordPreviewShell from './RecordPreviewShell';
 import DeliveryNoteItemsTable from './DeliveryNoteItemsTable';
-import { getDeliveryNoteById } from '../../../api/deliveryNoteApi';
+import { toast } from 'sonner';
+import { getDeliveryNoteById, dispatchDeliveryNote, deliverDeliveryNote, cancelDeliveryNote } from '../../../api/deliveryNoteApi';
+import DeliveryNoteWorkflowDialog from './DeliveryNoteWorkflowDialog';
+import { usePermissions } from '@billbull/shared/context/PermissionContext';
 import { getDeliveryNoteStatusBadge, getPodBadge, resolveDeliveryNoteSourceType } from '../utils/deliveryNoteStatusBadge';
 import { getAvailableDeliveryNoteActions } from '../utils/deliveryNoteActionRules';
 import { buildDeliveryNoteTimeline } from '../utils/buildDeliveryNoteTimeline';
+import { getDeliveryNoteLifecycle, SalesLifecycleCard, LifecycleStrip } from './SalesDocumentLifecycle';
 import { resolveCustomer, resolveDefaultShippingAddress } from '../../../utils/customerResolution';
 import { formatDisplayDate } from '@billbull/shared/utils/dateUtils';
 import { copyToClipboard } from '../../../utils/clipboard';
@@ -38,11 +42,11 @@ function OverflowMenu({ children, label = 'More' }) {
     );
 }
 
-function MenuItem({ onClick, icon: Icon, children, disabled }) {
+function MenuItem({ onClick, icon: Icon, children, disabled, danger }) {
     return (
         <button type="button" role="menuitem" onClick={onClick} disabled={disabled}
-            className="w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 text-slate-700 hover:bg-slate-50">
-            {Icon && <Icon size={13} className="text-slate-400" />} {children}
+            className={`w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 ${danger ? 'text-red-600 hover:bg-red-50' : 'text-slate-700 hover:bg-slate-50'}`}>
+            {Icon && <Icon size={13} className={danger ? 'text-red-500' : 'text-slate-400'} />} {children}
         </button>
     );
 }
@@ -109,15 +113,23 @@ export default function DeliveryNotePreview({
     onPrint,
     onPrintPickList,
     onOpenEmailModal,
+    onChanged,
     isPrinting = false,
 }) {
     const [dn, setDn] = useState(null);
     const [loadState, setLoadState] = useState('loading');
     const { canEdit } = usePermission('SALES');
+    // Dispatch / deliver / cancel are gated server-side on sales.delivery edit; mirror that.
+    const { canEdit: canEditModule } = usePermissions();
+    const canRunSteps = canEditModule('sales.delivery');
 
-    const fetchDn = useCallback(async () => {
+    const [step, setStep] = useState(null);
+    const [stepBusy, setStepBusy] = useState(false);
+    const [stepError, setStepError] = useState('');
+
+    const fetchDn = useCallback(async ({ quiet = false } = {}) => {
         if (!deliveryNoteId) return;
-        setLoadState('loading');
+        if (!quiet) setLoadState('loading');
         try {
             const data = await getDeliveryNoteById(deliveryNoteId);
             if (!data) { setLoadState('not-found'); return; }
@@ -131,8 +143,40 @@ export default function DeliveryNotePreview({
         }
     }, [deliveryNoteId]);
 
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     useEffect(() => { fetchDn(); }, [fetchDn]);
+
+    // A different note in the split view drops any open step.
+    useEffect(() => { setStep(null); setStepError(''); }, [deliveryNoteId]);
+
+    const openStep = (kind) => { setStepError(''); setStep(kind); };
+    const closeStep = () => { if (!stepBusy) { setStep(null); setStepError(''); } };
+
+    const runStep = async ({ remarks, receivedBy }) => {
+        if (!dn?.id || !step) return;
+        setStepBusy(true);
+        setStepError('');
+        try {
+            if (step === 'dispatch') await dispatchDeliveryNote(dn.id);
+            else if (step === 'deliver') await deliverDeliveryNote(dn.id, receivedBy, remarks || null);
+            else await cancelDeliveryNote(dn.id, remarks);
+            const done = { dispatch: 'dispatched', deliver: 'marked delivered', cancel: 'cancelled' }[step];
+            setStep(null);
+            toast.success(`${dn.dnNumber} ${done}.`);
+            await fetchDn({ quiet: true });
+            onChanged?.();
+        } catch (err) {
+            const msg = err?.response?.data?.message || err?.response?.data?.error || err?.message || 'The step could not be completed.';
+            if (err?.response?.status === 409) {
+                // Someone else moved it first (or stock/batch checks refused it): show where it is now.
+                setStepError(msg);
+                fetchDn({ quiet: true });
+            } else {
+                setStepError(msg);
+            }
+        } finally {
+            setStepBusy(false);
+        }
+    };
 
     const timeline = useMemo(() => buildDeliveryNoteTimeline(dn), [dn]);
 
@@ -167,11 +211,29 @@ export default function DeliveryNotePreview({
         dn.linkedSalesInvoiceNumber && { label: 'Sales Invoice', ref: dn.linkedSalesInvoiceNumber },
     ].filter(Boolean) : [];
 
+    const lifecycle = getDeliveryNoteLifecycle(dn);
+    // The note's next step is the header's primary button; Print takes over once nothing is left.
+    const dnStatus = String(dn?.status || '').toUpperCase();
+    const primaryStep = !canRunSteps ? null
+        : dnStatus === 'DRAFT' ? { kind: 'dispatch', label: 'Dispatch', icon: Truck }
+            : dnStatus === 'DISPATCHED' ? { kind: 'deliver', label: 'Mark Delivered', icon: PackageCheck }
+                : null;
+    const canCancel = canRunSteps && dn && dnStatus !== 'CANCELLED';
+
+    const lifecycleActions = {
+        pickList: canPickList && { label: 'Print pick list', icon: ClipboardList, onClick: () => onPrintPickList?.(dn) },
+        edit: canEditDn && { label: 'Update delivery', icon: Edit, onClick: () => onEdit?.(dn) },
+        dispatch: primaryStep?.kind === 'dispatch' && { label: 'Dispatch', icon: Truck, onClick: () => openStep('dispatch') },
+        deliver: primaryStep?.kind === 'deliver' && { label: 'Confirm delivery', icon: PackageCheck, onClick: () => openStep('deliver') },
+    };
+
     const secondaryActions = (
         <>
+            {primaryStep && canPrint && <MenuItem onClick={() => onPrint?.(dn)} icon={Printer}>Print</MenuItem>}
             {canEmail && <MenuItem onClick={() => onOpenEmailModal?.(dn)} icon={Mail}>Email</MenuItem>}
             {canPickList && <MenuItem onClick={() => onPrintPickList?.(dn)} icon={ClipboardList}>Print Pick List</MenuItem>}
             {canEditDn && <MenuItem onClick={() => onEdit?.(dn)} icon={Edit}>Edit</MenuItem>}
+            {canCancel && <MenuItem onClick={() => openStep('cancel')} icon={Ban} danger>Cancel Delivery Note</MenuItem>}
         </>
     );
 
@@ -201,12 +263,21 @@ export default function DeliveryNotePreview({
                 </div>
 
                 <div className="hidden md:flex flex-wrap items-center justify-end gap-2 shrink-0 max-w-full">
-                    {canPrint && (
+                    {primaryStep ? (
+                        <button onClick={() => openStep(primaryStep.kind)} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold">
+                            <primaryStep.icon size={13} /> {primaryStep.label}
+                        </button>
+                    ) : canPrint && (
                         <button onClick={() => onPrint?.(dn)} disabled={isPrinting} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
                             <Printer size={13} /> Print
                         </button>
                     )}
                     <div className="hidden xl:flex items-center gap-2">
+                        {primaryStep && canPrint && (
+                            <button onClick={() => onPrint?.(dn)} disabled={isPrinting} title="Print delivery note" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium disabled:opacity-50">
+                                <Printer size={13} /> Print
+                            </button>
+                        )}
                         {canPickList && (
                             <button onClick={() => onPrintPickList?.(dn)} title="Print pick list" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium">
                                 <ClipboardList size={13} /> Pick List
@@ -222,8 +293,13 @@ export default function DeliveryNotePreview({
                                 <Edit size={13} /> Edit
                             </button>
                         )}
+                        {canCancel && (
+                            <button onClick={() => openStep('cancel')} title="Cancel delivery note" className="h-8 px-3 border border-red-200 rounded-md bg-white hover:bg-red-50 text-red-600 flex items-center gap-1.5 text-xs font-medium">
+                                <Ban size={13} /> Cancel
+                            </button>
+                        )}
                     </div>
-                    {(canEmail || canEditDn || canPickList) && (
+                    {(canEmail || canEditDn || canPickList || canCancel || (primaryStep && canPrint)) && (
                         <div className="xl:hidden"><OverflowMenu>{secondaryActions}</OverflowMenu></div>
                     )}
                     <button onClick={onBack} aria-label="Close preview" className="group h-8 w-8 rounded-md border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-500 flex items-center justify-center transition-colors">
@@ -231,6 +307,7 @@ export default function DeliveryNotePreview({
                     </button>
                 </div>
             </div>
+            <LifecycleStrip next={lifecycle.next} actions={lifecycleActions} />
         </div>
     );
 
@@ -297,6 +374,8 @@ export default function DeliveryNotePreview({
 
     const rightRail = dn && (
         <>
+            <SalesLifecycleCard rows={lifecycle.rows} />
+
             <RailCard title="Customer Information" icon={User} collapsible defaultOpen>
                 <div className="divide-y divide-slate-50">
                     <InfoRow label="Name" value={dn.customerName} />
@@ -315,6 +394,10 @@ export default function DeliveryNotePreview({
                     <InfoRow label="Tracking No." value={dn.trackingNo} copyable copyLabel="Tracking No." />
                     <InfoRow label="Received By" value={dn.receivedBy} />
                     <InfoRow label="Received Date" value={dn.receivedDate ? formatDisplayDate(dn.receivedDate) : ''} />
+                    {dn.dispatchedBy && <InfoRow label="Dispatched By" value={dn.dispatchedBy} />}
+                    {dn.deliveredBy && <InfoRow label="Delivery Recorded By" value={dn.deliveredBy} />}
+                    {dn.deliveryRemarks && <InfoRow label="Delivery Note" value={dn.deliveryRemarks} />}
+                    {dn.cancellationReason && <InfoRow label="Cancellation Reason" value={dn.cancellationReason} />}
                 </div>
             </RailCard>
 
@@ -343,10 +426,21 @@ export default function DeliveryNotePreview({
 
     const mobileActionBar = dn && (
         <div className="flex items-center gap-2">
-            {canPrint && (
-                <button onClick={() => onPrint?.(dn)} disabled={isPrinting} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
-                    <Printer size={14} /> Print
+            {primaryStep && (
+                <button onClick={() => openStep(primaryStep.kind)} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold">
+                    <primaryStep.icon size={14} /> {primaryStep.label}
                 </button>
+            )}
+            {canPrint && (
+                primaryStep ? (
+                    <button onClick={() => onPrint?.(dn)} disabled={isPrinting} aria-label="Print" className="h-10 w-10 border border-slate-300 rounded-md bg-white text-slate-700 flex items-center justify-center disabled:opacity-50">
+                        <Printer size={15} />
+                    </button>
+                ) : (
+                    <button onClick={() => onPrint?.(dn)} disabled={isPrinting} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                        <Printer size={14} /> Print
+                    </button>
+                )
             )}
             {canPickList && (
                 <button onClick={() => onPrintPickList?.(dn)} aria-label="Pick list" className="h-10 w-10 border border-slate-300 rounded-md bg-white text-slate-700 flex items-center justify-center">
@@ -363,19 +457,38 @@ export default function DeliveryNotePreview({
                     <Edit size={15} />
                 </button>
             )}
+            {canCancel && (
+                <button onClick={() => openStep('cancel')} aria-label="Cancel delivery note" className="h-10 w-10 border border-red-200 rounded-md bg-white text-red-600 flex items-center justify-center">
+                    <Ban size={15} />
+                </button>
+            )}
         </div>
     );
 
     return (
-        <RecordPreviewShell
-            loadState={loadState}
-            onBack={onBack}
-            onRetry={fetchDn}
-            headerContent={headerContent}
-            summaryContent={summaryContent}
-            primaryContent={primaryContent}
-            rightRail={rightRail}
-            mobileActionBar={mobileActionBar}
-        />
+        <>
+            <RecordPreviewShell
+                loadState={loadState}
+                onBack={onBack}
+                onRetry={() => fetchDn()}
+                headerContent={headerContent}
+                summaryContent={summaryContent}
+                primaryContent={primaryContent}
+                rightRail={rightRail}
+                mobileActionBar={mobileActionBar}
+            />
+            {/* Mounted per step so the receiver typed for one note never carries into the next. */}
+            {step && dn && (
+                <DeliveryNoteWorkflowDialog
+                    key={`${dn.id}-${step}`}
+                    kind={step}
+                    deliveryNote={dn}
+                    busy={stepBusy}
+                    error={stepError}
+                    onCancel={closeStep}
+                    onConfirm={runStep}
+                />
+            )}
+        </>
     );
 }

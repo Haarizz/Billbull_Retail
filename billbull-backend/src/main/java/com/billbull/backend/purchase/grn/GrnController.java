@@ -92,9 +92,19 @@ public class GrnController {
 
     @PostMapping("/{id}/approve-qc")
     @PreAuthorize("isAuthenticated()")
-    public void approveQc(@PathVariable Long id) {
+    public void approveQc(@PathVariable Long id,
+            @RequestBody(required = false) java.util.Map<String, String> payload) {
         modulePermissionService.requireCanEdit(MODULE);
-        service.approveQc(id);
+        service.approveQc(id, payload != null ? payload.get("remarks") : null);
+    }
+
+    /** QC rejection sends the GRN back to DRAFT for correction; body {"remarks": "..."} is required. */
+    @PostMapping("/{id}/reject-qc")
+    @PreAuthorize("isAuthenticated()")
+    public void rejectQc(@PathVariable Long id,
+            @RequestBody(required = false) java.util.Map<String, String> payload) {
+        modulePermissionService.requireCanEdit(MODULE);
+        service.rejectQc(id, payload != null ? payload.get("remarks") : null);
     }
 
     /* STOCK POST — ONLY HERE */

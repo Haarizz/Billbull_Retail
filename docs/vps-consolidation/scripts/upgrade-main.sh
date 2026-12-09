@@ -42,12 +42,16 @@ echo "log: $LOG"
 flyway_top() { psqlq -d "$1" -c "select version from flyway_schema_history where success and version is not null order by installed_rank desc limit 1" 2>/dev/null || echo none; }
 flyway_failed() { psqlq -d "$1" -c "select count(*) from flyway_schema_history where not success" 2>/dev/null || echo 0; }
 
-wait_up() {  # $1 tenant $2 port $3 since-epoch → waits for Spring "Started" + login endpoint
-  local i code
+wait_up() {  # $1 tenant $2 port $3 since-epoch → waits for Spring "Started", or login answering for 30 s
+  # No `grep -q` here: under pipefail its early exit SIGPIPEs journalctl and the test is always false.
+  # journald also rate-limits the startup SQL logging, so "Started" can be dropped: the login check covers that.
+  local i code started answering=0
   for i in $(seq 1 72); do
-    if journalctl -u "billbull-$1" --since "@$3" --no-pager -q | grep -q 'Started BillbullBackendApplication'; then
-      code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$2/api/auth/login")
-      ok "billbull-$1 started after $((i*5))s, login answers $code"; return 0
+    started=$(journalctl -u "billbull-$1" --since "@$3" --no-pager -q 2>/dev/null | grep -c 'Started BillbullBackendApplication' || true)
+    code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$2/api/auth/login" || true)
+    case "$code" in 200|400|401|403) answering=$((answering+1)) ;; *) answering=0 ;; esac
+    if { [ "${started:-0}" -gt 0 ] && [ "$answering" -gt 0 ]; } || [ "$answering" -ge 6 ]; then
+      ok "billbull-$1 up after $((i*5))s, login answers $code"; return 0
     fi
     systemctl is-active --quiet "billbull-$1" || break
     sleep 5

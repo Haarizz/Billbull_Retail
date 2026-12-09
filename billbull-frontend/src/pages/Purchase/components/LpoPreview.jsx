@@ -1,8 +1,14 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
     X, Edit, Printer, DollarSign, Clock, Building2, Truck, Receipt,
-    Link2, CheckCircle2, AlertCircle, Package,
+    Link2, CheckCircle2, AlertCircle, Package, Send, Check, PackageCheck,
+    FileText, RotateCcw, Loader2, Mail, CheckCheck,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
+import SendDocumentEmailModal from '@billbull/shared/components/SendDocumentEmailModal';
+import {
+    LpoApprovalWorkflowCard, LpoNextStepStrip, ApprovalRemarksDialog, getPendingStep,
+} from './LpoApprovalWorkflow';
 import RecordPreviewShell from '../../Sales/components/RecordPreviewShell';
 import PaymentHistorySection from '../../Sales/components/PaymentHistorySection';
 import PurchaseItemsTable from './PurchaseItemsTable';
@@ -34,16 +40,34 @@ export default function LpoPreview({
     onPrint,
     onRecordAdvance,
     onPrintVoucher,
+    // Workflow callbacks: each receives the fetched LPO entity and returns a
+    // promise; the preview refetches itself after it resolves.
+    onSubmitForApproval,
+    onApprove,          // (lpo, remarks)
+    onReject,           // (lpo, remarks)
+    onRevert,
+    onReceiveGoods,
+    onCreateInvoice,
+    // Send to vendor: buildEmailHtml(lpo) → the LPO print HTML (preview + PDF);
+    // onSendEmail(lpo, { toEmail, subject, htmlBody, pdfHtml }) → { message, markedSent };
+    // onMarkSent(lpo) marks an approved LPO sent without emailing.
+    buildEmailHtml,
+    onSendEmail,
+    onMarkSent,
+    lpoCompany,
     isPrinting = false,
 }) {
+    const [emailOpen, setEmailOpen] = useState(false);
     const [lpo, setLpo] = useState(null);
     const [loadState, setLoadState] = useState('loading');
     const [activeTab, setActiveTab] = useState('advances');
+    const [busyAction, setBusyAction] = useState(null);
+    const [dialogMode, setDialogMode] = useState(null); // 'approve' | 'reject' | null
     const { canEdit } = usePermission('PURCHASES');
 
-    const fetchLpo = useCallback(async () => {
+    const fetchLpo = useCallback(async ({ silent = false } = {}) => {
         if (!lpoNumber) return;
-        setLoadState('loading');
+        if (!silent) setLoadState('loading');
         try {
             const data = await getLpoByNumber(lpoNumber);
             if (!data) { setLoadState('not-found'); return; }
@@ -73,6 +97,71 @@ export default function LpoPreview({
     const canPrint = actions.print;
     const canRecordAdvance = canEdit && actions.recordPayment;
     const canPrintVoucher = actions.printVoucher;
+    const canSubmit = canEdit && actions.submit && !!onSubmitForApproval;
+    const canApprove = canEdit && actions.approve && !!onApprove;
+    const canReject = canEdit && actions.reject && !!onReject;
+    const canRevert = canEdit && actions.revert && !!onRevert;
+    const canReceive = canEdit && actions.receiveGoods && !!onReceiveGoods;
+    const canInvoice = canEdit && actions.createInvoice && !!onCreateInvoice;
+    const canEmail = actions.email && !!onSendEmail && !!buildEmailHtml;
+    const canMarkSent = canEdit && actions.markSent && !!onMarkSent;
+    // APPROVED: releasing the order to the vendor is the next move, not receiving.
+    const sendIsNext = canEmail && canMarkSent;
+    const busy = busyAction != null;
+
+    // Runs a workflow transition, then reloads the preview in place (no
+    // skeleton flash) so the badge, stepper and next-step strip update.
+    const runAction = async (key, fn, successMsg, { refetch = true } = {}) => {
+        if (!lpo || busy) return false;
+        setBusyAction(key);
+        try {
+            await fn();
+            if (successMsg) toast.success(successMsg);
+            if (refetch) await fetchLpo({ silent: true });
+            return true;
+        } catch (err) {
+            toast.error(err?.response?.data?.message || err?.response?.data?.error || err?.message || 'Action failed');
+            return false;
+        } finally {
+            setBusyAction(null);
+        }
+    };
+
+    const handleSubmit = () => runAction('submit', () => onSubmitForApproval(lpo), `${lpo.lpoNumber} submitted for approval`);
+    const handleRevert = () => {
+        const msg = String(lpo?.status).toUpperCase() === 'PENDING_APPROVAL'
+            ? `Recall ${lpo.lpoNumber} to draft? Approvals recorded so far are cleared.`
+            : `Revert ${lpo.lpoNumber} to draft so it can be revised and resubmitted?`;
+        if (!window.confirm(msg)) return;
+        runAction('revert', () => onRevert(lpo), `${lpo.lpoNumber} reverted to draft`);
+    };
+    const handleDialogConfirm = async (remarks) => {
+        const isReject = dialogMode === 'reject';
+        const pending = getPendingStep(lpo);
+        const isFinal = !pending || pending.index + 1 >= pending.total;
+        const ok = await runAction(
+            dialogMode,
+            () => (isReject ? onReject(lpo, remarks) : onApprove(lpo, remarks)),
+            isReject ? `${lpo.lpoNumber} rejected`
+                : (isFinal ? `${lpo.lpoNumber} approved` : `Step approved — sent to ${getPendingStep({ approvalHistory: (lpo.approvalHistory || []).slice(pending.index + 1) })?.step?.displayName || 'next approver'}`),
+        );
+        if (ok) setDialogMode(null);
+    };
+    const handleMarkSent = () => {
+        if (!window.confirm(`Mark ${lpo.lpoNumber} as sent to ${lpo.vendorName || 'the vendor'} without emailing it from BillBull?`)) return;
+        runAction('markSent', () => onMarkSent(lpo), `${lpo.lpoNumber} marked as sent to vendor`);
+    };
+    const openEmail = () => { if (lpo && !busy) setEmailOpen(true); };
+    // Called by SendDocumentEmailModal (prebuilt mode): throwing keeps it open with the error.
+    const handleEmailSend = async ({ toEmail, subject, messageHtml, pdfHtml }) => {
+        const res = await onSendEmail(lpo, { toEmail, subject, htmlBody: messageHtml, pdfHtml });
+        toast.success(res?.markedSent
+            ? `Emailed to ${toEmail} — ${lpo.lpoNumber} is now Sent to Vendor`
+            : (res?.message || `Email sent to ${toEmail}`));
+        fetchLpo({ silent: true });
+    };
+    const handleReceive = () => runAction('receive', () => onReceiveGoods(lpo), null, { refetch: false });
+    const handleInvoice = () => runAction('invoice', () => onCreateInvoice(lpo), null, { refetch: false });
 
     if (!lpoNumber) return null;
 
@@ -104,9 +193,71 @@ export default function LpoPreview({
     const secondaryActions = (
         <>
             {canEditLpo && <MenuItem onClick={() => onEdit?.(lpo)} icon={Edit}>Edit</MenuItem>}
-            {canRecordAdvance && <MenuItem onClick={() => onRecordAdvance?.(lpo)} icon={DollarSign} danger>Record Advance</MenuItem>}
+            {canEmail && !sendIsNext && <MenuItem onClick={openEmail} icon={Mail}>Email to Vendor</MenuItem>}
+            {canMarkSent && <MenuItem onClick={handleMarkSent} icon={CheckCheck}>Mark as Sent</MenuItem>}
+            {canReceive && sendIsNext && <MenuItem onClick={handleReceive} icon={PackageCheck}>Receive Goods</MenuItem>}
+            {canInvoice && <MenuItem onClick={handleInvoice} icon={FileText}>Create Invoice</MenuItem>}
+            {canRecordAdvance && <MenuItem onClick={() => onRecordAdvance?.(lpo)} icon={DollarSign} positive>Record Advance</MenuItem>}
+            {canRevert && <MenuItem onClick={handleRevert} icon={RotateCcw}>{String(lpo?.status).toUpperCase() === 'PENDING_APPROVAL' ? 'Recall to Draft' : 'Revert to Draft'}</MenuItem>}
         </>
     );
+    const hasSecondary = canEditLpo || canRecordAdvance || canInvoice || canRevert || canEmail || canMarkSent;
+
+    const spin = (key, Icon, size = 13) => (busyAction === key ? <Loader2 size={size} className="animate-spin" /> : <Icon size={size} />);
+
+    // The lifecycle's next move gets the brand-primary button; Print steps back
+    // to an outline button whenever a workflow action is available.
+    const workflowButtons = (
+        <>
+            {canSubmit && (
+                <button onClick={handleSubmit} disabled={busy} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    {spin('submit', Send)} Submit for Approval
+                </button>
+            )}
+            {canApprove && (
+                <button onClick={() => setDialogMode('approve')} disabled={busy} className="h-8 px-3 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    {spin('approve', Check)} Approve
+                </button>
+            )}
+            {canReject && (
+                <button onClick={() => setDialogMode('reject')} disabled={busy} className="h-8 px-3 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-600 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    {spin('reject', X)} Reject
+                </button>
+            )}
+            {sendIsNext && (
+                <button onClick={openEmail} disabled={busy} title="Email the LPO PDF to the vendor and mark it sent" className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    <Mail size={13} /> Send to Vendor
+                </button>
+            )}
+            {canReceive && !sendIsNext && (
+                <button onClick={handleReceive} disabled={busy} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    {spin('receive', PackageCheck)} Receive Goods
+                </button>
+            )}
+            {canRevert && !canApprove && !canReject && (
+                <button onClick={handleRevert} disabled={busy} className="h-8 px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    {spin('revert', RotateCcw)} Revert to Draft
+                </button>
+            )}
+        </>
+    );
+    const hasPrimaryWorkflow = canSubmit || canApprove || canReceive || sendIsNext;
+
+    // Inline call-to-action on the next-step strip, matching the header's primary.
+    const nextStepAction = canSubmit ? (
+        <button onClick={handleSubmit} disabled={busy} className="shrink-0 h-7 px-2.5 rounded-md bg-white/80 hover:bg-white border border-current/20 text-[11px] font-bold flex items-center gap-1 disabled:opacity-50">{spin('submit', Send, 12)} Submit</button>
+    ) : canApprove ? (
+        <button onClick={() => setDialogMode('approve')} disabled={busy} className="shrink-0 h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"><Check size={12} /> Review &amp; approve</button>
+    ) : sendIsNext ? (
+        <div className="shrink-0 flex items-center gap-1.5">
+            <button onClick={openEmail} disabled={busy} className="h-7 px-2.5 rounded-md bg-white/80 hover:bg-white border border-current/20 text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"><Mail size={12} /> Email to vendor</button>
+            <button onClick={handleMarkSent} disabled={busy} className="h-7 px-2.5 rounded-md hover:bg-white/60 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50">{spin('markSent', CheckCheck, 12)} Mark sent</button>
+        </div>
+    ) : canReceive ? (
+        <button onClick={handleReceive} disabled={busy} className="shrink-0 h-7 px-2.5 rounded-md bg-white/80 hover:bg-white border border-current/20 text-[11px] font-bold flex items-center gap-1 disabled:opacity-50">{spin('receive', PackageCheck, 12)} New GRN</button>
+    ) : canRevert ? (
+        <button onClick={handleRevert} disabled={busy} className="shrink-0 h-7 px-2.5 rounded-md bg-white/80 hover:bg-white border border-current/20 text-[11px] font-bold flex items-center gap-1 disabled:opacity-50">{spin('revert', RotateCcw, 12)} Revert to draft</button>
+    ) : null;
 
     const headerContent = lpo && (
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm px-4 md:px-5 py-3.5">
@@ -133,8 +284,12 @@ export default function LpoPreview({
                 </div>
 
                 <div className="hidden md:flex flex-wrap items-center justify-end gap-2 shrink-0 max-w-full">
+                    {workflowButtons}
                     {canPrint && (
-                        <button onClick={() => onPrint?.(lpo)} disabled={isPrinting} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                        <button onClick={() => onPrint?.(lpo)} disabled={isPrinting}
+                            className={hasPrimaryWorkflow
+                                ? 'h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium disabled:opacity-50'
+                                : 'h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50'}>
                             <Printer size={13} /> Print
                         </button>
                     )}
@@ -144,13 +299,38 @@ export default function LpoPreview({
                                 <Edit size={13} /> Edit
                             </button>
                         )}
+                        {canMarkSent && (
+                            <button onClick={handleMarkSent} disabled={busy} title="Mark as sent to the vendor without emailing" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium disabled:opacity-50">
+                                {spin('markSent', CheckCheck)} Mark Sent
+                            </button>
+                        )}
+                        {canEmail && !sendIsNext && (
+                            <button onClick={openEmail} disabled={busy} title="Email the LPO to the vendor" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium disabled:opacity-50">
+                                <Mail size={13} /> Email
+                            </button>
+                        )}
+                        {canReceive && sendIsNext && (
+                            <button onClick={handleReceive} disabled={busy} title="Receive goods (new GRN)" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium disabled:opacity-50">
+                                {spin('receive', PackageCheck)} Receive Goods
+                            </button>
+                        )}
+                        {canInvoice && (
+                            <button onClick={handleInvoice} disabled={busy} title="Create purchase invoice from this LPO" className="h-8 px-3 border border-blue-200 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                                {spin('invoice', FileText)} Create Invoice
+                            </button>
+                        )}
+                        {canRevert && (canApprove || canReject) && (
+                            <button onClick={handleRevert} disabled={busy} title="Recall to draft" className="h-8 w-8 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center disabled:opacity-50">
+                                {spin('revert', RotateCcw)}
+                            </button>
+                        )}
                         {canRecordAdvance && (
                             <button onClick={() => onRecordAdvance?.(lpo)} title="Record advance" className="h-8 px-3 border border-emerald-300 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 flex items-center gap-1.5 text-xs font-bold">
                                 <DollarSign size={13} /> Record Advance
                             </button>
                         )}
                     </div>
-                    {(canEditLpo || canRecordAdvance) && (
+                    {hasSecondary && (
                         <div className="xl:hidden"><OverflowMenu>{secondaryActions}</OverflowMenu></div>
                     )}
                     <button onClick={onBack} aria-label="Close preview" className="group h-8 w-8 rounded-md border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-500 flex items-center justify-center transition-colors">
@@ -158,6 +338,7 @@ export default function LpoPreview({
                     </button>
                 </div>
             </div>
+            <LpoNextStepStrip lpo={lpo} action={nextStepAction} />
         </div>
     );
 
@@ -257,6 +438,14 @@ export default function LpoPreview({
 
     const rightRail = lpo && (
         <>
+            <LpoApprovalWorkflowCard
+                lpo={lpo}
+                canApprove={canApprove && canReject}
+                busy={busy}
+                onApprove={() => setDialogMode('approve')}
+                onReject={() => setDialogMode('reject')}
+            />
+
             <RailCard title="Vendor Information" icon={Building2} collapsible defaultOpen>
                 <div className="divide-y divide-slate-50">
                     <InfoRow label="Name" value={lpo.vendorName} />
@@ -301,7 +490,32 @@ export default function LpoPreview({
 
     const mobileActionBar = lpo && (
         <div className="flex items-center gap-2">
-            {canPrint && (
+            {canSubmit && (
+                <button onClick={handleSubmit} disabled={busy} className="flex-1 h-10 rounded-md bg-[#F5C742] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    {spin('submit', Send, 14)} Submit
+                </button>
+            )}
+            {canApprove && (
+                <button onClick={() => setDialogMode('approve')} disabled={busy} className="flex-1 h-10 rounded-md bg-emerald-600 text-white flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    <Check size={14} /> Approve
+                </button>
+            )}
+            {canReject && (
+                <button onClick={() => setDialogMode('reject')} disabled={busy} className="flex-1 h-10 rounded-md border border-red-200 bg-white text-red-600 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    <X size={14} /> Reject
+                </button>
+            )}
+            {sendIsNext && (
+                <button onClick={openEmail} disabled={busy} className="flex-1 h-10 rounded-md bg-[#F5C742] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    <Mail size={14} /> Send
+                </button>
+            )}
+            {canReceive && !sendIsNext && (
+                <button onClick={handleReceive} disabled={busy} className="flex-1 h-10 rounded-md bg-[#F5C742] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                    {spin('receive', PackageCheck, 14)} Receive
+                </button>
+            )}
+            {canPrint && !hasPrimaryWorkflow && (
                 <button onClick={() => onPrint?.(lpo)} disabled={isPrinting} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
                     <Printer size={14} /> Print
                 </button>
@@ -320,15 +534,40 @@ export default function LpoPreview({
     );
 
     return (
-        <RecordPreviewShell
-            loadState={loadState}
-            onBack={onBack}
-            onRetry={fetchLpo}
-            headerContent={headerContent}
-            summaryContent={summaryContent}
-            primaryContent={primaryContent}
-            rightRail={rightRail}
-            mobileActionBar={mobileActionBar}
-        />
+        <>
+            <RecordPreviewShell
+                loadState={loadState}
+                onBack={onBack}
+                onRetry={fetchLpo}
+                headerContent={headerContent}
+                summaryContent={summaryContent}
+                primaryContent={primaryContent}
+                rightRail={rightRail}
+                mobileActionBar={mobileActionBar}
+            />
+            {lpo && (
+                <SendDocumentEmailModal
+                    isOpen={emailOpen}
+                    onClose={() => setEmailOpen(false)}
+                    category="Local Purchase Order"
+                    docLabel="Purchase Order"
+                    docNumber={lpo.lpoNumber}
+                    customerEmail={lpo.sentToVendorEmail || vendor?.email || vendor?.secondaryEmail || ''}
+                    companyProfile={lpoCompany || {}}
+                    defaultSubject={`Purchase Order ${lpo.lpoNumber}${(lpoCompany?.companyName || lpoCompany?.name) ? ` from ${lpoCompany.companyName || lpoCompany.name}` : ''}`}
+                    title={`Email ${lpo.lpoNumber} to ${lpo.vendorName || 'vendor'}`}
+                    buildDocumentHtml={() => buildEmailHtml(lpo)}
+                    onSend={handleEmailSend}
+                />
+            )}
+            <ApprovalRemarksDialog
+                key={dialogMode || 'closed'}
+                mode={dialogMode}
+                lpo={lpo}
+                busy={busy}
+                onCancel={() => setDialogMode(null)}
+                onConfirm={handleDialogConfirm}
+            />
+        </>
     );
 }

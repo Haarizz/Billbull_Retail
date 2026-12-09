@@ -30,7 +30,7 @@ public final class ModuleCatalog {
             "inventory.category", "inventory.units", "inventory.product", "inventory.warehouse",
             "inventory.stock", "inventory.barcode", "inventory.reports",
             // Purchases resources
-            "purchases.vendor", "purchases.lpo", "purchases.grn", "purchases.invoice",
+            "purchases.vendor", "purchases.lpo", "purchases.grn", "purchases.grv", "purchases.invoice",
             "purchases.payment", "purchases.templates", "purchases.reports", "purchases.rfq",
             // Finance resources
             "finance.ledger", "finance.voucher", "finance.expense", "finance.reconcile",

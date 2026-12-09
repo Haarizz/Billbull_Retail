@@ -77,6 +77,7 @@ import {
 
 import { receiptVoucherApi } from "@billbull/shared/api/receiptVoucherApi";
 import { getSalesSettings } from '@billbull/shared/api/salesSettingsApi';
+import { salesCostDisplay } from '@billbull/shared/utils/costCode';
 import { useBranch } from "@billbull/shared/context/BranchContext";
 import ExportDropdown from '../../components/common/ExportDropdown';
 import DateFilter from '../../components/common/DateFilter';
@@ -976,7 +977,7 @@ const ProformaInvoice = () => {
       );
       setItems(mappedItems.length > 0 ? mappedItems : [createBlankProformaItem()]);
 
-      setIsReadOnly(full.status === "ISSUED");
+      setIsReadOnly(full.status === "ISSUED" || full.status === "CANCELLED");
       setActiveTab("create");
     } catch (err) {
       console.error("Error loading PI details:", err);
@@ -1121,6 +1122,7 @@ const ProformaInvoice = () => {
 
   // ✅ STEP 7: ISSUE PI -> REAL API (WITH AUTO-SAVE)
   const handleIssuePI = async () => {
+    if (status === "CANCELLED") return alert(`Proforma ${piNumber} is cancelled and cannot be issued.`);
     if (!selectedCustomer) {
       return alert("Select customer first");
     }
@@ -1245,6 +1247,7 @@ const ProformaInvoice = () => {
   };
 
   const handleOpenPaymentModal = () => {
+    if (status === "CANCELLED") return alert(`Proforma ${piNumber} is cancelled; it cannot take a payment.`);
     const outstanding = Math.max(grandTotal - Number(advanceAmount), 0);
     setModalPaymentAmount(outstanding > 0 ? outstanding.toFixed(2) : '');
     setModalPaymentDate(new Date().toISOString().split('T')[0]);
@@ -1382,6 +1385,7 @@ const ProformaInvoice = () => {
 
   const renderStatusBadge = (s) => {
     if (s === 'Issued' || s === 'ISSUED') return <span className="px-2 py-0.5 bg-blue-50 text-blue-700 border border-blue-100 rounded text-[10px] font-bold">Issued</span>;
+    if (String(s || '').toUpperCase() === 'CANCELLED') return <span className="px-2 py-0.5 bg-red-50 text-red-700 border border-red-100 rounded text-[10px] font-bold">Cancelled</span>;
     return <span className="px-2 py-0.5 bg-slate-50 text-slate-500 border border-slate-200 rounded text-[10px] font-bold">Draft</span>;
   };
 
@@ -1468,7 +1472,7 @@ const ProformaInvoice = () => {
             >
               <Mail size={14} className="text-sky-500" /> Send Email
             </button>
-            {overflowMenu.pi.status !== 'ISSUED' && overflowMenu.pi.status !== 'Issued' && (
+            {!['ISSUED', 'CANCELLED'].includes(String(overflowMenu.pi.status || '').toUpperCase()) && (
               <button
                 onClick={() => { 
                   setOverflowMenu(null); 
@@ -1480,7 +1484,7 @@ const ProformaInvoice = () => {
                 <CheckCircle2 size={14} className="text-emerald-600" /> Issue Proforma
               </button>
             )}
-            {Number(overflowMenu.pi.balanceDue || 0) > 0 && (
+            {Number(overflowMenu.pi.balanceDue || 0) > 0 && String(overflowMenu.pi.status || '').toUpperCase() !== 'CANCELLED' && (
               <button
                 onClick={() => { 
                   setOverflowMenu(null); 
@@ -1506,6 +1510,7 @@ const ProformaInvoice = () => {
           actionLabel="Add to PI"
           mode="sales"
           salesItemPricePolicy={salesSettings?.salesItemPricePolicy}
+          costDisplay={salesCostDisplay(salesSettings)}
         />
         <StockAvailabilityModal
           isOpen={isItemStockModalOpen}
@@ -1623,6 +1628,7 @@ const ProformaInvoice = () => {
                     <option value="All">All Status</option>
                     <option value="DRAFT">Draft</option>
                     <option value="ISSUED">Issued</option>
+                    <option value="CANCELLED">Cancelled</option>
                   </select>
                   <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={14} />
                 </div>
@@ -1786,6 +1792,7 @@ const ProformaInvoice = () => {
             onEdit={(pi) => handlePreviewEdit(pi)}
             onPrint={(pi) => handlePreviewPrint(pi)}
             onOpenEmailModal={(pi) => handlePreviewEmail(pi)}
+            onChanged={() => fetchProformasPage()}
           />
         )}
 
@@ -2497,6 +2504,7 @@ const ProformaInvoice = () => {
                 <span className="text-[11px] font-medium text-slate-500 hidden lg:inline">PI No: <span className="text-slate-700 font-bold">{piNumber}</span></span>
               </div>
 
+              {status !== "CANCELLED" ? (
               <div className="flex gap-2">
                 <button
                   onClick={handleSaveDraft}
@@ -2521,6 +2529,9 @@ const ProformaInvoice = () => {
                   <DollarSign size={14} /> Pay
                 </button>
               </div>
+              ) : (
+                <span className="text-[11px] font-semibold text-red-600">Cancelled — read only</span>
+              )}
             </div>
           )
         }

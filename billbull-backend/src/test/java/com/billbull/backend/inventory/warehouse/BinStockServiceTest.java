@@ -304,6 +304,37 @@ class BinStockServiceTest {
     }
 
     @Test
+    @DisplayName("D1. A warehouse claim shared to the smallest bin shows as reserved there but is not pinned to it")
+    void warehouseClaimSharedToThisBinIsNotPinned() {
+        when(binRepository.findByIdEager(BIN_ID)).thenReturn(Optional.of(stubBin(BIN_ID, WAREHOUSE_ID)));
+        when(stockMovementRepository.findStockIdentitiesByBin(BIN_ID)).thenReturn(rows(
+                identityRow(PRODUCT_A_ID, null, null, null, 12)
+        ));
+        Product prodA = stubProduct(PRODUCT_A_ID);
+        when(productRepository.findAllById(List.of(PRODUCT_A_ID))).thenReturn(List.of(prodA));
+        when(batchMasterRepository.findReservedBatchNumbersByBin(BIN_ID)).thenReturn(Collections.emptyList());
+        // This bin (12) is the smallest that fits the 10 reserved; the shelf bin holds 100.
+        when(stockMovementRepository.findStockByWarehouseAndBinsForProducts(WAREHOUSE_ID, List.of(PRODUCT_A_ID)))
+                .thenReturn(rows(
+                        binRow(PRODUCT_A_ID, BIN_ID, 12),
+                        binRow(PRODUCT_A_ID, BIN_B_ID, 100)
+                ));
+        when(warehouseStockService.getSalesOrderReservationAllocations(anyList()))
+                .thenReturn(Map.of(PRODUCT_A_ID, Map.of(WAREHOUSE_ID, 10)));
+        when(deliveryNoteRepository.sumUnassignedReservedQtyInDispatchedNotesForProducts(
+                List.of(PRODUCT_A_ID), WAREHOUSE_ID)).thenReturn(List.of());
+        // 1 unit on a delivery note that names this bin.
+        when(deliveryNoteRepository.sumReservedQtyInDispatchedNotesByBinForProducts(
+                List.of(PRODUCT_A_ID), BIN_ID)).thenReturn(List.<Object[]>of(new Object[] { PRODUCT_A_ID, BigDecimal.ONE }));
+        when(stockMovementRepository.findByBinId(BIN_ID)).thenReturn(Collections.emptyList());
+
+        BinStockResponse r = binStockService.getStockByBin(BIN_ID).get(0);
+
+        assertEquals(11, r.getReservedQuantity(), "display keeps the shared SO claim plus the bin's DN line");
+        assertEquals(1, r.getBinPinnedReservedQuantity(), "only the DN line naming this bin is held here");
+    }
+
+    @Test
     @DisplayName("D2. A reservation recorded against another warehouse is not applied to this bin")
     void reservationInOtherWarehouseIsIgnored() {
         when(binRepository.findByIdEager(BIN_ID)).thenReturn(Optional.of(stubBin(BIN_ID, WAREHOUSE_ID)));

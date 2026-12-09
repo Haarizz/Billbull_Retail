@@ -23,7 +23,21 @@ export function buildSalesOrderTimeline(order, receipts = []) {
         });
     }
 
-    if (order.status) {
+    // Workflow stamps (V173): who confirmed / cancelled and when. Older orders fall back to the
+    // bare status line below.
+    if (order.confirmedAt) {
+        events.push({ key: 'confirmed', label: 'Order Confirmed — stock reserved', date: order.confirmedAt, by: order.confirmedBy || null });
+    }
+    if (order.cancelledAt) {
+        events.push({
+            key: 'cancelled',
+            label: 'Order Cancelled' + (order.cancellationReason ? ` — ${order.cancellationReason}` : ''),
+            date: order.cancelledAt,
+            by: order.cancelledBy || null,
+        });
+    }
+
+    if (order.status && !order.confirmedAt && !order.cancelledAt) {
         events.push({
             key: 'status',
             label: `Status: ${order.status}`,

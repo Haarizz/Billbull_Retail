@@ -156,7 +156,44 @@ public class PosSettingsService {
         settings.setBusinessDayScheduleLockingSessionCount(locking);
         settings.setBusinessDayScheduleLocked(locking > 0);
         settings.setBusinessDayScheduleLockReason(locking > 0 ? SCHEDULE_LOCKED_MESSAGE : null);
+        return withCostCodeKey(settings);
+    }
+
+    /** Optional so unit tests built with the constructor keep working; Spring always sets it. */
+    private com.billbull.backend.sales.settings.SalesSettingsService salesSettingsService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSalesSettingsService(com.billbull.backend.sales.settings.SalesSettingsService salesSettingsService) {
+        this.salesSettingsService = salesSettingsService;
+    }
+
+    /** Stamps the tenant cost cipher (Sales Settings) onto a settings view. Read-only, @Transient.
+     *  Every GET and save response passes through {@link #withBusinessDayScheduleLock}, which calls this. */
+    private PosSettings withCostCodeKey(PosSettings settings) {
+        if (salesSettingsService != null) {
+            try {
+                com.billbull.backend.sales.settings.SalesSettingsService.CostCodeFormat format =
+                        salesSettingsService.getCostCodeFormat();
+                settings.setCostCodeKey(format == null ? null : format.key());
+                settings.setCostCodePrefix(format == null ? null : format.prefix());
+                settings.setCostCodeSuffix(format == null ? null : format.suffix());
+                settings.setCostCodeDecimalMark(format == null ? null : format.decimalMark());
+            } catch (RuntimeException ex) {
+                // A display aid must never break loading the till's settings.
+                settings.setCostCodeKey(null);
+                settings.setCostCodePrefix(null);
+                settings.setCostCodeSuffix(null);
+                settings.setCostCodeDecimalMark(null);
+            }
+        }
         return settings;
+    }
+
+    /** NORMAL / COST_CODE as stored; anything else (incl. blank) is HIDDEN, stored as null. */
+    private static String normalisedCostDisplayMode(String mode) {
+        com.billbull.backend.sales.settings.CostDisplayMode m = com.billbull.backend.sales.settings.CostDisplayMode
+                .resolve(mode, com.billbull.backend.sales.settings.CostDisplayMode.HIDDEN);
+        return m == com.billbull.backend.sales.settings.CostDisplayMode.HIDDEN ? null : m.name();
     }
 
     /**
@@ -395,7 +432,9 @@ public class PosSettingsService {
         if (request.getLayoutQuickCheckout() != null) target.setLayoutQuickCheckout(request.getLayoutQuickCheckout());
         if (request.getLayoutHiddenPanelButtons() != null) target.setLayoutHiddenPanelButtons(request.getLayoutHiddenPanelButtons());
         if (request.getPrintTemplateConfig() != null) target.setPrintTemplateConfig(request.getPrintTemplateConfig());
-        return repo.save(target);
+        // The till merges this response over its settings; without the key a cost-code branch
+        // would lose its cipher until the next reload.
+        return withCostCodeKey(repo.save(target));
     }
 
     @Transactional
@@ -537,6 +576,11 @@ public class PosSettingsService {
                     existing.setCartShowSerialNumber(settings.getCartShowSerialNumber());
                     existing.setCartShowExpiryDate(settings.getCartShowExpiryDate());
                     existing.setPriceCheckShowStock(settings.getPriceCheckShowStock());
+                    // Partial-POST: null means absent from this request, keep the stored choice.
+                    // HIDDEN is sent explicitly and stored as null.
+                    if (settings.getCostDisplayMode() != null) {
+                        existing.setCostDisplayMode(normalisedCostDisplayMode(settings.getCostDisplayMode()));
+                    }
                     existing.setZReportAccess(settings.getZReportAccess());
                     existing.setCashDrawerTriggers(settings.getCashDrawerTriggers());
                     existing.setReceiptShareEnabled(settings.getReceiptShareEnabled());
@@ -608,6 +652,7 @@ public class PosSettingsService {
                         settings.setRequireAdminApprovalForDayClose(false);
                     }
                     settings.setSupervisorPin(hashPinIfNeeded(settings.getSupervisorPin()));
+                    settings.setCostDisplayMode(normalisedCostDisplayMode(settings.getCostDisplayMode()));
                     return withBusinessDayScheduleLock(repo.save(settings));
                 });
     }

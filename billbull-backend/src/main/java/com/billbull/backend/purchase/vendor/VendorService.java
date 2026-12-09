@@ -27,6 +27,28 @@ public class VendorService {
     @PersistenceContext
     private EntityManager em;
 
+    /**
+     * Posted Goods Return Vouchers settled as debit notes reduce what is owed to the vendor.
+     * Optional field injection keeps the constructor (and the tests that build this service)
+     * unchanged; null means no debit notes.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.billbull.backend.purchase.returns.PurchaseReturnRepository purchaseReturnRepo;
+
+    private static final java.util.List<com.billbull.backend.purchase.returns.PurchaseReturnStatus> POSTED_GRV =
+            java.util.List.of(com.billbull.backend.purchase.returns.PurchaseReturnStatus.POSTED,
+                    com.billbull.backend.purchase.returns.PurchaseReturnStatus.APPROVED);
+
+    private java.util.Map<String, BigDecimal> debitNotesByVendorName() {
+        if (purchaseReturnRepo == null) return java.util.Map.of();
+        return toAmountMap(purchaseReturnRepo.sumDebitNotesGroupedByVendorName(POSTED_GRV));
+    }
+
+    private BigDecimal debitNotesForVendor(String vendorName) {
+        if (purchaseReturnRepo == null || vendorName == null || vendorName.isBlank()) return BigDecimal.ZERO;
+        return nullToZero(purchaseReturnRepo.sumDebitNotesForVendorName(vendorName, POSTED_GRV));
+    }
+
     public VendorService(VendorRepository repo,
             com.billbull.backend.purchase.lpo.LpoRepository lpoRepo,
             com.billbull.backend.purchase.invoice.PurchaseInvoiceRepository invRepo,
@@ -159,6 +181,8 @@ public class VendorService {
         java.util.Map<String, BigDecimal> onAccountByName = toAmountMap(payRepo.sumOnAccountPaidGroupedByVendorName());
         // On-account cheque allotments not issued yet: still owed, but not available to allot again.
         java.util.Map<String, BigDecimal> chequeReservedByName = toAmountMap(payRepo.sumReservedOnAccountChequeGroupedByVendorName());
+        // Posted GRV debit notes — goods sent back after they were invoiced.
+        java.util.Map<String, BigDecimal> debitNotesByName = debitNotesByVendorName();
 
         List<VendorListResponse> result = repo.findByIsActiveTrue()
                 .stream()
@@ -173,7 +197,10 @@ public class VendorService {
                     BigDecimal invGross = invoiceOutstandingByName.getOrDefault(v.getName(), BigDecimal.ZERO);
                     BigDecimal invPaid  = invoiceLinkedPaidByName.getOrDefault(v.getName(), BigDecimal.ZERO);
                     BigDecimal invOutstanding = invGross.subtract(invPaid).max(BigDecimal.ZERO);
-                    BigDecimal payableBalance = invOutstanding.add(openingOutstanding);
+                    // A debit note is what the vendor owes back; it nets off the payable and may
+                    // leave the vendor in debit (negative) when the invoice was already paid.
+                    BigDecimal payableBalance = invOutstanding.add(openingOutstanding)
+                            .subtract(debitNotesByName.getOrDefault(v.getName(), BigDecimal.ZERO));
 
                     VendorListResponse r = new VendorListResponse(
                             v.getId(),
@@ -311,7 +338,7 @@ public class VendorService {
         r.setCurrency(v.getCurrency());
         r.setOpeningBalance(v.getOpeningBalance());
         r.setOpeningBalanceOutstanding(openingOutstanding);
-        r.setPayableBalance(invOutstanding.add(openingOutstanding));
+        r.setPayableBalance(invOutstanding.add(openingOutstanding).subtract(debitNotesForVendor(vendorName)));
         r.setTotalPaid(totalPaid);
         r.setOverdueInvoiceCount(overdueCount);
 

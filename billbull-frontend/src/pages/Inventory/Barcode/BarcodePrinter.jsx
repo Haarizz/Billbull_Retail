@@ -8,7 +8,7 @@ import {
     ChevronLeft, ChevronRight, RefreshCw, Send, Box,
     Calendar, Filter, Loader, Save, SlidersHorizontal
 } from 'lucide-react';
-import { searchExactProducts, getProductsByClassification } from "@billbull/shared/api/productsApi";
+import { searchExactProducts, getProductsByClassification, getProductById } from "@billbull/shared/api/productsApi";
 import { getLpos } from "../../../api/lpoApi";
 import { getPostedPurchaseInvoices } from '../../../api/purchaseInvoiceApi';
 import { getVendors } from "../../../api/vendorsApi";
@@ -44,6 +44,9 @@ import {
     withPriceSource,
     zplPriceField,
 } from "./labelPricing";
+import { fetchLabelCosts, labelCostCode, templateShowsCostCode, withLabelCost } from "./labelCostCode";
+import { getSalesSettings } from "@billbull/shared/api/salesSettingsApi";
+import { costCodeFormatFrom, encodeCostCode, isValidCostCodeKey } from "@billbull/shared/utils/costCode";
 
 // The editor's sample label shows this price; it is never a product's price.
 const SAMPLE_LABEL_PRICE = { available: true, price: 99, sourceLabel: 'Sample' };
@@ -123,7 +126,8 @@ const DEFAULT_TEMPLATE_FIELDS = {
     itemCode: false,
     brandName: false,
     batchNumber: true,
-    expiryDate: true
+    expiryDate: true,
+    costCode: false
 };
 
 const FIELD_ALIASES = {
@@ -475,6 +479,15 @@ const BarcodePrinter = () => {
     // Label prices (Pricing Phase 4): resolved on the server for the template's price source —
     // or this run's override — the branch, an optional customer and an optional pricing quantity.
     const [priceSources, setPriceSources] = useState([]);
+    // Cost-code format (key + prefix/suffix/decimal mark) from Sales Settings (Cost Display). Blank key until loaded or when not set.
+    const [costCodeFormat, setCostCodeFormat] = useState(() => costCodeFormatFrom(null));
+    useEffect(() => {
+        let cancelled = false;
+        getSalesSettings()
+            .then((settings) => { if (!cancelled) setCostCodeFormat(costCodeFormatFrom(settings)); })
+            .catch((err) => console.warn('Could not load the cost code key', err));
+        return () => { cancelled = true; };
+    }, []);
     const [priceSourcesError, setPriceSourcesError] = useState(null);
     // branchId undefined = follow the active branch.
     const [priceRun, setPriceRun] = useState({ sourceOverride: null, branchId: undefined, customer: null, pricingQuantity: '' });
@@ -921,6 +934,8 @@ const BarcodePrinter = () => {
             batchNumber: options.batchNumber || null,
             batchBarcode,
             expiryDate: options.expiryDate || null,
+            // Purchase-line unit cost for this barcode's unit, when known (cost-code labels).
+            cost: options.cost ?? null,
             batchEnabled: options.batchEnabled ?? product.isBatch ?? product.batchEnabled ?? product.batchExpiryControlled ?? false,
             expiryEnabled: options.expiryEnabled ?? product.expiryEnabled ?? product.batchExpiryControlled ?? product.isBatch ?? false
         };
@@ -991,11 +1006,28 @@ const BarcodePrinter = () => {
         }
     };
 
-    const loadSelectedBatchesIntoCart = () => {
+    const loadSelectedBatchesIntoCart = async () => {
         if (!openedStockTakeSession) return;
-        let added = 0;
-        (openedStockTakeSession.items || []).forEach(item => {
-            const product = {
+        const session = openedStockTakeSession;
+        const isRowSelected = (item) => (item.batches && item.batches.length > 0)
+            ? item.batches.some(b => selectedBatchKeys[`${item.id}:${b.id}`]?.selected)
+            : !!selectedBatchKeys[`${item.id}:nobatch`]?.selected;
+
+        // Stock-take rows carry no cost: look each selected product up once for cost-code labels.
+        setStockTakeLoading(true);
+        let costs = new Map();
+        try {
+            costs = await fetchLabelCosts(
+                (session.items || []).filter(isRowSelected).map(item => item.productId),
+                getProductById,
+            );
+        } finally {
+            setStockTakeLoading(false);
+        }
+
+        const entries = [];
+        (session.items || []).forEach(item => {
+            const product = withLabelCost({
                 code: item.sku,
                 name: item.productName,
                 sku: item.sku,
@@ -1008,7 +1040,7 @@ const BarcodePrinter = () => {
                 isBatch: !!item.batchEnabled,
                 batchEnabled: !!item.batchEnabled,
                 expiryEnabled: !!item.expiryEnabled,
-            };
+            }, costs.get(item.productId));
 
             if (item.batches && item.batches.length > 0) {
                 item.batches.forEach(b => {
@@ -1017,8 +1049,8 @@ const BarcodePrinter = () => {
                     if (!sel?.selected) return;
                     const labels = parseInt(sel.labelCount, 10) || 1;
                     
-                    setCart(prev => [...prev, {
-                        cartKey: `stocktake-${openedStockTakeSession.id}-${item.id}-${b.id || b.batchNumber}`,
+                    entries.push({
+                        cartKey: `stocktake-${session.id}-${item.id}-${b.id || b.batchNumber}`,
                         product: { ...product, id: `stk-${item.productId}-${b.id}` },
                         qty: labels,
                         barcode: item.barcode || null,
@@ -1029,8 +1061,7 @@ const BarcodePrinter = () => {
                         expiryDate: b.expiryDate,
                         batchEnabled: !!item.batchEnabled,
                         expiryEnabled: !!item.expiryEnabled,
-                    }]);
-                    added++;
+                    });
                 });
             } else {
                 const key = `${item.id}:nobatch`;
@@ -1038,8 +1069,8 @@ const BarcodePrinter = () => {
                 if (!sel?.selected) return;
                 const labels = parseInt(sel.labelCount, 10) || 1;
                 
-                setCart(prev => [...prev, {
-                    cartKey: `stocktake-${openedStockTakeSession.id}-${item.id}-nobatch`,
+                entries.push({
+                    cartKey: `stocktake-${session.id}-${item.id}-nobatch`,
                     product: { ...product, id: `stk-${item.productId}-nobatch` },
                     qty: labels,
                     barcode: item.barcode || null,
@@ -1050,11 +1081,11 @@ const BarcodePrinter = () => {
                     expiryDate: null,
                     batchEnabled: !!item.batchEnabled,
                     expiryEnabled: !!item.expiryEnabled,
-                }]);
-                added++;
+                });
             }
         });
-        if (added > 0) {
+        if (entries.length > 0) {
+            setCart(prev => [...prev, ...entries]);
             setShowStockTakeModal(false);
             setOpenedStockTakeSession(null);
             setSelectedBatchKeys({});
@@ -1104,6 +1135,8 @@ const BarcodePrinter = () => {
                 const product = fetchedProduct || fallbackProduct;
                 let selectedBarcode = poItem.barcode || getBarcodeValue(product) || null;
                 let selectedUnit = poItem.uom || null;
+                // The line's unit cost belongs on the label only when the barcode is the line's unit.
+                let barcodeIsLineUnit = !!poItem.barcode;
 
                 if (product.packings && poItem.uom) {
                     const targetUom = poItem.uom.toLowerCase();
@@ -1113,6 +1146,7 @@ const BarcodePrinter = () => {
                     );
 
                     if (matchingPacking?.barcode) {
+                        barcodeIsLineUnit = true;
                         selectedBarcode = matchingPacking.barcode;
                         selectedUnit = matchingPacking.unit?.name || matchingPacking.unitName || selectedUnit;
                     }
@@ -1126,6 +1160,8 @@ const BarcodePrinter = () => {
                     expiryEnabled: product.expiryEnabled || batches.some(batch => batch.expiryDate)
                 };
 
+                const lineCost = barcodeIsLineUnit ? (poItem.unitCost ?? null) : null;
+
                 if (batches.length > 0) {
                     batches.forEach((batch, batchIndex) => {
                         const batchNumber = batch.batchNumber || batch.batchBarcode;
@@ -1136,6 +1172,7 @@ const BarcodePrinter = () => {
                             batchBarcode: batch.batchBarcode || batchNumber,
                             expiryDate: batch.expiryDate || null,
                             batchEnabled: true,
+                            cost: (barcodeIsLineUnit ? batch.unitCost : null) ?? lineCost,
                             expiryEnabled: Boolean(batch.expiryDate) || productWithPrice.expiryEnabled || productWithPrice.isBatch,
                             cartKey: `purchase-${po.id || po.invoiceNumber || 'invoice'}-${poItem.id || poItem.itemCode || itemIndex}-${batch.id || batchNumber || batchIndex}`
                         });
@@ -1149,6 +1186,7 @@ const BarcodePrinter = () => {
                     unit: selectedUnit,
                     batchNumber: poItem.batchNumber || poItem.batchNo || null,
                     expiryDate: poItem.expiryDate || poItem.exp || null,
+                    cost: lineCost,
                     batchEnabled: productWithPrice.isBatch || productWithPrice.batchEnabled || productWithPrice.expiryEnabled,
                     expiryEnabled: productWithPrice.expiryEnabled || productWithPrice.isBatch,
                     cartKey: `purchase-${po.id || po.invoiceNumber || 'invoice'}-${poItem.id || poItem.itemCode || itemIndex}-aggregate`
@@ -1248,6 +1286,7 @@ const BarcodePrinter = () => {
 
         const companyName = company?.companyName || '';
         const isEnabled = (field) => !t.fields || typeof t.fields !== 'object' || t.fields[field];
+        const showCostCode = templateShowsCostCode(t);
 
         // Per-unit batch model: each cart entry whose batchBarcode already
         // ends in a -N suffix represents exactly one physical unit. Emitting
@@ -1304,6 +1343,7 @@ const BarcodePrinter = () => {
                     { type: 'barcode', id: 'productBarcode', enabled: true, value: productBarcode || '' },
                     { type: 'barcode', id: 'batchBarcode', enabled: true, value: batchBarcode !== productBarcode ? (batchBarcode || '') : '' },
                     { type: 'text', id: 'expiry', enabled: !!(isEnabled('expiryDate') && isExpiryTrackingEnabled(item)), value: item.expiryDate ? `Exp: ${item.expiryDate}` : '' },
+                    { type: 'text', id: 'costCode', enabled: showCostCode, value: showCostCode ? labelCostCode(item, costCodeFormat) : '' },
                     priceField
                 ]
             };
@@ -1460,6 +1500,7 @@ const BarcodePrinter = () => {
             : (item) => labelPriceFor(t, item);
 
         const isEnabled = (field) => !t.fields || typeof t.fields !== 'object' || t.fields[field];
+        const showCostCode = templateShowsCostCode(t);
 
         const allItems = [];
         const sourceItems = itemsOverride || cart;
@@ -1516,6 +1557,9 @@ const BarcodePrinter = () => {
             const showBatchBarcode = showLinearBarcode && showBatchDetails && batchBarcodeValue !== productBarcodeValue;
             const showExpiryDate = isEnabled('expiryDate') && isExpiryTrackingEnabled(item) && !!item.expiryDate;
             const productBrandName = getProductBrandName(item.product);
+            const costCodeText = showCostCode
+                ? labelCostCode(item?.product?.id === 'sample' ? { cost: 125.5 } : item, costCodeFormat)
+                : '';
             const priceDisplay = isEnabled('price')
                 ? labelPriceDisplay(priceResultFor(item), { currencyCode: currencyLabel })
                 : null;
@@ -1597,6 +1641,16 @@ const BarcodePrinter = () => {
 
                 {isEnabled('sku') && item.product.sku && (
                     <div className="label-code" style={{ fontSize: codeFontSize, marginTop: '1px' }}>{item.product.sku}</div>
+                )}
+
+                {costCodeText && (
+                    <div className="label-code" data-label-cost-code={costCodeText} style={{ fontSize: codeFontSize, marginTop: '1px', letterSpacing: '0.08em', fontWeight: 'bold' }}>{costCodeText}</div>
+                )}
+                {/* Screen preview only: say why an enabled cost code is missing. */}
+                {isPreview && showCostCode && !costCodeText && (
+                    <div className="label-code" data-label-cost-code-status="missing" style={{ fontSize: codeFontSize, marginTop: '1px', color: '#dc2626' }}>
+                        {isValidCostCodeKey(costCodeFormat) ? 'No cost for this unit' : 'Cost code key not set'}
+                    </div>
                 )}
 
                 {isEnabled('unit') && (item.unit || item.product?.unit || item.product?.unitName) && (
@@ -2440,7 +2494,8 @@ const BarcodePrinter = () => {
                                 {openedStockTakeSession && (
                                     <button
                                         onClick={loadSelectedBatchesIntoCart}
-                                        className="px-4 py-2 text-xs font-bold text-slate-900 bg-[#F5C742] hover:bg-amber-400 rounded-lg"
+                                        disabled={stockTakeLoading}
+                                        className="px-4 py-2 text-xs font-bold text-slate-900 bg-[#F5C742] hover:bg-amber-400 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed"
                                     >
                                         Load Selected Batches
                                     </button>
@@ -2814,6 +2869,7 @@ const BarcodePrinter = () => {
                                                             { id: 'company', label: 'Company Name', icon: <FileText size={14} /> },
                                                             { id: 'batchNumber', label: 'Batch No + Barcode', icon: <Barcode size={14} />, sub: 'Shows only for batch-enabled items' },
                                                             { id: 'expiryDate', label: 'Expiry Date', icon: <Calendar size={14} />, sub: 'Shows only for expiry-enabled items' },
+                                                            { id: 'costCode', label: 'Cost Code', icon: <span className="font-bold text-[9px]">ABC</span>, sub: isValidCostCodeKey(costCodeFormat) ? `Cost in letters (e.g. 125.50 → ${encodeCostCode(125.5, costCodeFormat)}), never the plain cost` : 'Set the cost code key in Sales > Configure & customize > Cost Display' },
                                                         ].map(attr => (
                                                             <div
                                                                 key={attr.id}

@@ -57,6 +57,27 @@ public class ProformaResponse {
     private ProformaStatus status;
     private Integer revisionNo;
 
+    // Workflow stamps for the preview's Document Workflow card (V174).
+    private java.time.LocalDateTime createdAt;
+    private java.time.LocalDateTime issuedAt;
+    private String issuedBy;
+    private String cancelledBy;
+    private java.time.LocalDateTime cancelledAt;
+    private String cancellationReason;
+
+    public java.time.LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(java.time.LocalDateTime createdAt) { this.createdAt = createdAt; }
+    public java.time.LocalDateTime getIssuedAt() { return issuedAt; }
+    public void setIssuedAt(java.time.LocalDateTime issuedAt) { this.issuedAt = issuedAt; }
+    public String getIssuedBy() { return issuedBy; }
+    public void setIssuedBy(String issuedBy) { this.issuedBy = issuedBy; }
+    public String getCancelledBy() { return cancelledBy; }
+    public void setCancelledBy(String cancelledBy) { this.cancelledBy = cancelledBy; }
+    public java.time.LocalDateTime getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(java.time.LocalDateTime cancelledAt) { this.cancelledAt = cancelledAt; }
+    public String getCancellationReason() { return cancellationReason; }
+    public void setCancellationReason(String cancellationReason) { this.cancellationReason = cancellationReason; }
+
     private List<ProformaItemResponse> items;
 
 	public Long getId() {

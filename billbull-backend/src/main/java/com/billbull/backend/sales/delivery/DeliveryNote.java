@@ -98,6 +98,45 @@ public class DeliveryNote  implements com.billbull.backend.common.ownership.Owne
 	@OneToMany(mappedBy = "deliveryNote", cascade = CascadeType.ALL, orphanRemoval = true)
 	private List<DeliveryNoteItem> items = new ArrayList<>();
 
+	// ----- Workflow stamps (V172) ----------------------------------------------------
+	// Written only by DeliveryNoteService's transitions; update() maps the request onto the
+	// entity field by field and never touches these, so a request body cannot forge them.
+
+	@Column(name = "dispatched_by", length = 150)
+	private String dispatchedBy;
+	@Column(name = "dispatched_at")
+	private java.time.LocalDateTime dispatchedAt;
+	/** Who recorded proof of delivery (the user), as opposed to receivedBy (who signed for it). */
+	@Column(name = "delivered_by", length = 150)
+	private String deliveredBy;
+	@Column(name = "delivered_at")
+	private java.time.LocalDateTime deliveredAt;
+	@Column(name = "delivery_remarks", length = 1000)
+	private String deliveryRemarks;
+	@Column(name = "cancelled_by", length = 150)
+	private String cancelledBy;
+	@Column(name = "cancelled_at")
+	private java.time.LocalDateTime cancelledAt;
+	@Column(name = "cancellation_reason", length = 1000)
+	private String cancellationReason;
+
+	public String getDispatchedBy() { return dispatchedBy; }
+	public void setDispatchedBy(String v) { this.dispatchedBy = v; }
+	public java.time.LocalDateTime getDispatchedAt() { return dispatchedAt; }
+	public void setDispatchedAt(java.time.LocalDateTime v) { this.dispatchedAt = v; }
+	public String getDeliveredBy() { return deliveredBy; }
+	public void setDeliveredBy(String v) { this.deliveredBy = v; }
+	public java.time.LocalDateTime getDeliveredAt() { return deliveredAt; }
+	public void setDeliveredAt(java.time.LocalDateTime v) { this.deliveredAt = v; }
+	public String getDeliveryRemarks() { return deliveryRemarks; }
+	public void setDeliveryRemarks(String v) { this.deliveryRemarks = v; }
+	public String getCancelledBy() { return cancelledBy; }
+	public void setCancelledBy(String v) { this.cancelledBy = v; }
+	public java.time.LocalDateTime getCancelledAt() { return cancelledAt; }
+	public void setCancelledAt(java.time.LocalDateTime v) { this.cancelledAt = v; }
+	public String getCancellationReason() { return cancellationReason; }
+	public void setCancellationReason(String v) { this.cancellationReason = v; }
+
 	public Long getId() {
 		return id;
 	}

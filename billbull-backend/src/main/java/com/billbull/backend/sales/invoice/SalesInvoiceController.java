@@ -410,10 +410,31 @@ public class SalesInvoiceController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> updateStatus(
             @PathVariable Long id,
-            @RequestParam SalesInvoiceStatus status) {
-        service.assertNotPendingProforma(id);
-        service.updateStatus(id, status);
+            @RequestParam SalesInvoiceStatus status,
+            @RequestParam(required = false) String reason) {
+        // Legacy endpoint, unused by the app. It used to set any status with no permission or
+        // branch check (and could re-open a cancelled invoice without re-posting it). Now only
+        // cancelling is accepted, through the guarded path; confirming goes through save() and
+        // the paid statuses are set by payments.
+        modulePermissionService.requireCanEdit("sales.invoice");
+        if (status != SalesInvoiceStatus.CANCELLED) {
+            throw new IllegalArgumentException(
+                    "Only CANCELLED can be set here. Confirm an invoice by saving it; payments set the paid statuses.");
+        }
+        service.cancel(id, reason);
         return ResponseEntity.ok().build();
+    }
+
+    /** Body {@code {"remarks": "..."}}: the reason is required (400 without one). */
+    @PostMapping("/{id}/cancel")
+    @PreAuthorize("isAuthenticated()")
+    public SalesInvoice cancel(@PathVariable Long id, @RequestBody(required = false) RemarksRequest body) {
+        modulePermissionService.requireCanEdit("sales.invoice");
+        return service.cancel(id, body != null ? body.remarks : null);
+    }
+
+    public static class RemarksRequest {
+        public String remarks;
     }
 
     @PostMapping("/{id}/payment")

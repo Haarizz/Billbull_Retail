@@ -71,9 +71,10 @@ export const submitInvoice = async (id) => {
   }
 };
 
-export const approveInvoice = async (id) => {
+// Approves and posts (stock + ledger). The approver is the signed-in user; remarks are optional.
+export const approveInvoice = async (id, remarks = "") => {
   try {
-    const response = await api.post(`/api/purchase-invoices/${id}/approve`);
+    const response = await api.post(`/api/purchase-invoices/${id}/approve`, { remarks });
     return response.data;
   } catch (error) {
     console.error("Error approving invoice", error);
@@ -81,11 +82,23 @@ export const approveInvoice = async (id) => {
   }
 };
 
-export const recordPayment = async (id, amount, paymentMode = 'BANK_TRANSFER', bankAccount = null, chequeDate = null) => {
+// Sends a pending invoice back to DRAFT; a reason is required.
+export const rejectInvoice = async (id, remarks) => {
+  const response = await api.post(`/api/purchase-invoices/${id}/reject`, { remarks });
+  return response.data;
+};
+
+// Deletes a DRAFT invoice (the server refuses any other status).
+export const deleteInvoice = async (id) => {
+  await api.delete(`/api/purchase-invoices/${id}`);
+};
+
+export const recordPayment = async (id, amount, paymentMode = 'BANK_TRANSFER', bankAccount = null, chequeDate = null, reference = null) => {
   try {
     let url = `/api/purchase-invoices/${id}/payment?amount=${amount}&paymentMode=${paymentMode}`;
     if (bankAccount) url += `&bankAccount=${encodeURIComponent(bankAccount)}`;
     if (chequeDate) url += `&chequeDate=${encodeURIComponent(chequeDate)}`;
+    if (reference && String(reference).trim()) url += `&reference=${encodeURIComponent(String(reference).trim())}`;
     const response = await api.post(url);
     return response.data;
   } catch (error) {

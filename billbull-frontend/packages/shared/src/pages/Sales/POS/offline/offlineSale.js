@@ -12,6 +12,7 @@
 import { signCanonical } from './offlineCrypto';
 import { runTx, OfflineStorageError } from './offlineDb';
 import { findCatalogProduct, catalogIndex } from './offlineCatalog';
+import { claimStock, copyPendingSales, releaseClaim } from './storeHub';
 import { getRawState, getSigningKey, leaseRefusal, refreshOutboxCounts, setCounter, estimatedServerNow } from './offlineRuntime';
 
 export class OfflineSaleRefused extends Error {
@@ -91,6 +92,17 @@ export async function commitOfflineSale({ payload, depositAmount = 0, posSetting
   const refusal = leaseRefusal(totalMinor);
   if (refusal) throw new OfflineSaleRefused(`This sale cannot be taken offline: ${refusal}.`);
 
+  // Store hub (optional): hold the quantities in the shop's count before taking the sale.
+  const claimId = newId();
+  const claim = await claimStock(claimId, lines);
+  if (claim && !claim.ok) {
+    const short = claim.shortfalls.map((s) => {
+      const name = lines.find((l) => l.code === s.code)?.name || s.code;
+      return `only ${s.available} of ${name} left in the shop`;
+    }).join('; ');
+    throw new OfflineSaleRefused(`Store hub: ${short}.`);
+  }
+
   const state = getRawState();
   const lease = state.lease;
   const claims = lease.claims;
@@ -126,7 +138,7 @@ export async function commitOfflineSale({ payload, depositAmount = 0, posSetting
     };
     const { sig, sha256 } = await signCanonical(getSigningKey(), record);
     const row = {
-      rid, seq, record, sig, sha256,
+      rid, seq, record, sig, sha256, claimId,
       syncState: 'PENDING', attempts: 0, printState: 'QUEUED',
       createdAt: new Date().toISOString(),
     };
@@ -155,10 +167,18 @@ export async function commitOfflineSale({ payload, depositAmount = 0, posSetting
     setCounter(nextCounter);
     return { record, row };
   };
-  const { record, row } = navigator.locks?.request
-    ? await navigator.locks.request('billbull-pos-offline-commit', run)
-    : await run();
+  let committed;
+  try {
+    committed = navigator.locks?.request
+      ? await navigator.locks.request('billbull-pos-offline-commit', run)
+      : await run();
+  } catch (err) {
+    if (claim) void releaseClaim(claimId); // the sale was not taken
+    throw err;
+  }
+  const { record, row } = committed;
   void refreshOutboxCounts();
+  void copyPendingSales(); // never delays the receipt
   return { record, row, invoice: displayInvoiceFor(record, { cashierName }) };
 }
 

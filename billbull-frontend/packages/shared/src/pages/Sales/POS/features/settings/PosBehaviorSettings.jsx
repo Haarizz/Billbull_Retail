@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Switch } from '../../../../../components/ui/switch';
 import { approvalModeLabel, normalizeApprovalMode } from '../../lib/approvalMode';
+import { costCodeFormatFrom, encodeCostCode, isValidCostCodeKey } from '../../../../../utils/costCode';
 
 /**
  * Restates the configured Business Day as its three phases, for the settings
@@ -66,6 +67,7 @@ const draftFromSettings = (posSettings) => ({
   cartShowBatchNumber: posSettings?.cartShowBatchNumber !== false,
   cartShowSerialNumber: !!posSettings?.cartShowSerialNumber,
   cartShowExpiryDate: !!posSettings?.cartShowExpiryDate,
+  costDisplayMode: posSettings?.costDisplayMode || 'HIDDEN',
   cashDrawerTriggers: posSettings?.cashDrawerTriggers ?? 'CASH_PAYMENT,CHANGE_RETURN,CASH_DROP,CASH_OUT,MANUAL_OPEN',
   operatingHoursEnabled: !!posSettings?.operatingHoursEnabled,
   operatingStartTime: posSettings?.operatingStartTime || '',
@@ -86,7 +88,7 @@ const isChanged = (key, d, base) => {
 
 const SECTIONS = [
   { id: 'selling', label: 'Selling', icon: ShoppingCart, keys: ['productEntryMode', 'requireCustomer', 'voidMode'] },
-  { id: 'cart', label: 'Cart & Cash Drawer', icon: Wallet, keys: ['cartViewMode', 'cartShowBarcode', 'cartShowProductCode', 'cartShowBatchNumber', 'cartShowSerialNumber', 'cartShowExpiryDate', 'cashDrawerTriggers'] },
+  { id: 'cart', label: 'Cart & Cash Drawer', icon: Wallet, keys: ['cartViewMode', 'cartShowBarcode', 'cartShowProductCode', 'cartShowBatchNumber', 'cartShowSerialNumber', 'cartShowExpiryDate', 'costDisplayMode', 'cashDrawerTriggers'] },
   { id: 'delivery', label: 'Delivery', icon: Truck, keys: ['deliveryWorkflowMode', 'deliveryReturnChargePolicy'] },
   { id: 'credit', label: 'Store Credit', icon: Gift, keys: ['creditVoucherExpiryMode', 'creditVoucherExpiryMonths', 'creditVoucherExpiryDate'] },
   { id: 'security', label: 'Approvals & Access', icon: ShieldCheck, keys: ['supervisorApprovalMode', 'supervisorPin', 'requireSupervisorForVoid', 'requirePriceOverrideApproval', 'posFunctionAccessMode', 'requireSupervisorForDayClose', 'requireAdminApprovalForSessionClose', 'requireAdminApprovalForDayClose'] },
@@ -293,6 +295,10 @@ export default function PosBehaviorSettings({
     patch({ cashDrawerTriggers: next.join(',') });
   };
 
+  // The cost code format is tenant-wide (Sales Settings) and stamped onto these settings by the backend.
+  const costCodeFormat = costCodeFormatFrom(posSettings);
+  const costCodeKeyValid = isValidCostCodeKey(costCodeFormat);
+
   const pinSet = !!posSettings?.supervisorPinSet;
   // Only Branch PIN mode depends on the shared PIN; Personal PIN uses each supervisor's own.
   const usesPin = normalizeApprovalMode(d.supervisorApprovalMode) === 'PIN';
@@ -310,6 +316,7 @@ export default function PosBehaviorSettings({
     ['Product entry', d.productEntryMode === 'OPEN_ENTRY_DIALOG' ? 'Entry dialog' : 'Direct add'],
     ['Customer', d.requireCustomer ? 'Required' : 'Optional'],
     ['Line removal', d.voidMode === 'DELETE' ? 'Delete' : 'Void'],
+    ['Item cost', d.costDisplayMode === 'COST_CODE' ? 'Cost code' : d.costDisplayMode === 'NORMAL' ? 'Normal' : 'Hidden'],
     ['Delivery', d.deliveryWorkflowMode === 'PI_FLOW' ? 'PI Flow' : 'Default'],
     ['Approvals by', approvalModeLabel(d.supervisorApprovalMode)],
     ['Business Day', d.operatingHoursEnabled && preview ? `${preview.start}–${preview.closure}` : 'Calendar day'],
@@ -432,6 +439,22 @@ export default function PosBehaviorSettings({
                 </div>
               </div>
             </div>
+          </SettingRow>
+
+          <SettingRow title="Item Cost" edited={edited('costDisplayMode')}
+            description="Show each item's cost on the cart lines, as an amount or in your cost code. Hidden shows no cost on the till. The code's letters are set once in Sales Settings → Cost Display and shared by every branch."
+            control={<Choice value={d.costDisplayMode} onChange={val => patch({ costDisplayMode: val })} options={[
+              { value: 'HIDDEN', label: 'Hidden', hint: 'No cost on the till.' },
+              { value: 'NORMAL', label: 'Normal Cost', hint: 'Cost shown as an amount, e.g. 125.50.' },
+              { value: 'COST_CODE', label: 'Cost Code', hint: costCodeKeyValid
+                ? `Cost written in code, e.g. 125.50 → ${encodeCostCode(125.5, costCodeFormat)}.`
+                : 'No cost code is set yet in Sales Settings → Cost Display, so no cost is shown until it is.' },
+            ]} />}>
+            {d.costDisplayMode === 'COST_CODE' && !costCodeKeyValid && (
+              <Note tone="warn" title="Cost code not set">
+                Set the 10-letter code in Sales Settings → Cost Display. Until then the till shows no cost.
+              </Note>
+            )}
           </SettingRow>
 
           <SettingRow title="Open the Cash Drawer On" edited={edited('cashDrawerTriggers')}

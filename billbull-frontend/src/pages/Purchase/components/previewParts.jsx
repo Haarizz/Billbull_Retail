@@ -31,11 +31,19 @@ export function OverflowMenu({ children, label = 'More' }) {
     );
 }
 
-export function MenuItem({ onClick, icon: Icon, children, disabled, danger }) {
+// danger → red (reject/delete); positive → emerald (money in/out, e.g. Record Payment).
+const MENU_TONES = {
+    danger: { row: 'text-red-600 hover:bg-red-50', icon: 'text-red-400' },
+    positive: { row: 'text-emerald-700 hover:bg-emerald-50', icon: 'text-emerald-500' },
+    default: { row: 'text-slate-700 hover:bg-slate-50', icon: 'text-slate-400' },
+};
+
+export function MenuItem({ onClick, icon: Icon, children, disabled, danger, positive }) {
+    const tone = MENU_TONES[danger ? 'danger' : positive ? 'positive' : 'default'];
     return (
         <button type="button" role="menuitem" onClick={onClick} disabled={disabled}
-            className={`w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 ${danger ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-700 hover:bg-slate-50'}`}>
-            {Icon && <Icon size={13} className={danger ? 'text-emerald-500' : 'text-slate-400'} />} {children}
+            className={`w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 ${tone.row}`}>
+            {Icon && <Icon size={13} className={tone.icon} />} {children}
         </button>
     );
 }

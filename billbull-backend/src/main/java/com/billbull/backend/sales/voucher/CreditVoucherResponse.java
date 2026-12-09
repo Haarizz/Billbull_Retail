@@ -44,6 +44,11 @@ public class CreditVoucherResponse {
 
     public String sourceReturnNumber;
     public String sourceInvoiceNumber;
+    public Long sourceReturnId;
+    /** Who withdrew the voucher, when and why (null unless CANCELLED). */
+    public String cancelledBy;
+    public java.time.LocalDateTime cancelledAt;
+    public String cancelledReason;
 
     public static CreditVoucherResponse from(CreditVoucher v) {
         return from(v, LocalDate.now());
@@ -77,6 +82,10 @@ public class CreditVoucherResponse {
 
         r.sourceReturnNumber = v.getSourceReturnNumber();
         r.sourceInvoiceNumber = v.getSourceInvoiceNumber();
+        r.sourceReturnId = v.getSourceReturnId();
+        r.cancelledBy = v.getCancelledBy();
+        r.cancelledAt = v.getCancelledAt();
+        r.cancelledReason = v.getCancelledReason();
 
         // Mirrors the order of checks in CreditVoucherService.assertRedeemable, so the message the
         // cashier sees before applying matches the one they would get if they tried.

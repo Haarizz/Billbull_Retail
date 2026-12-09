@@ -340,6 +340,25 @@ class CreditVoucherServiceTest {
     }
 
     @Test
+    void withdrawingForAReturnReversalUndoesTheIssueInsteadOfReleasingIt() {
+        CreditVoucher v = voucher(new BigDecimal("500.00"));
+        when(voucherRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(v));
+        when(voucherRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        CreditVoucher cancelled = service.cancelForReturnReversal(1L, "SR-9");
+
+        assertEquals(CreditVoucherStatus.CANCELLED, cancelled.getStatus());
+        assertEquals("Sales Return SR-9 reversed", cancelled.getCancelledReason());
+        // Dr 2061 / Cr AR: the contra of the issue, because the return reversal debits AR back.
+        verify(postingEngine).createJournalFromCreditVoucherReturnReversal(any(), anyString(),
+                org.mockito.ArgumentMatchers.eq("SR-9"),
+                org.mockito.ArgumentMatchers.argThat(a -> a.compareTo(new BigDecimal("500.00")) == 0),
+                any(), any());
+        verify(postingEngine, org.mockito.Mockito.never())
+                .createJournalFromCreditVoucherCancellation(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void cancellingRequiresAReasonAndRefusesTerminalVouchers() {
         CreditVoucher v = voucher(new BigDecimal("100.00"));
         lenient().when(voucherRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(v));

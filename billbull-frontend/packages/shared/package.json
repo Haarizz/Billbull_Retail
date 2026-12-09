@@ -23,6 +23,7 @@
     "./api/ledgerApi": "./src/api/ledgerApi.js",
     "./api/posApi": "./src/api/posApi.js",
     "./api/posCashMovementCategoryApi": "./src/api/posCashMovementCategoryApi.js",
+    "./api/posOfflineApi": "./src/api/posOfflineApi.js",
     "./api/posPinApi": "./src/api/posPinApi.js",
     "./api/posPrinterApi": "./src/api/posPrinterApi.js",
     "./api/pricingApi": "./src/api/pricingApi.js",

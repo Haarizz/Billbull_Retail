@@ -199,6 +199,31 @@ class PosSettingsServiceTest {
         assertEquals(Boolean.FALSE, service.save(older).getLayoutQuickCheckout());
     }
 
+    // Item Cost display (V163): saved when sent, HIDDEN stored as null, absent keeps the choice.
+    @Test
+    void costDisplayModeIsSavedHiddenIsStoredAsNullAndAnAbsentValueKeepsIt() {
+        PosSettings existing = new PosSettings();
+        existing.setBranchId(1L);
+        when(repo.findByBranchIdForUpdate(1L)).thenReturn(Optional.of(existing));
+        when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        authenticateAs("ROLE_ADMIN");
+
+        PosSettings code = new PosSettings();
+        code.setBranchId(1L);
+        code.setCostDisplayMode("cost_code");
+        assertEquals("COST_CODE", service.save(code).getCostDisplayMode());
+
+        PosSettings older = new PosSettings();
+        older.setBranchId(1L);
+        assertEquals("COST_CODE", service.save(older).getCostDisplayMode());
+
+        PosSettings hidden = new PosSettings();
+        hidden.setBranchId(1L);
+        hidden.setCostDisplayMode("HIDDEN");
+        assertNull(service.save(hidden).getCostDisplayMode());
+    }
+
     // The appearance save writes only layout + print-template fields, for any caller.
     @Test
     void appearanceSaveWritesOnlyLayoutAndPrintTemplateFields() {

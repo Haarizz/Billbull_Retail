@@ -397,6 +397,13 @@ public class QuotationService {
         // footer discount allocated server-side first.
         recalculateTotals(quotation, shouldAllocateFooterDiscount(existingQuotation));
 
+        // Workflow stamps are server-owned: start from the stored row (none on create) and
+        // stamp whatever transition this save makes, exactly as the status endpoints do.
+        quotation.copyWorkflowStampsFrom(existingQuotation);
+        stampTransition(quotation,
+                existingQuotation != null ? existingQuotation.getStatus() : null,
+                currentUsername(), null);
+
         Quotation saved = quotationRepo.save(quotation);
         initialize(saved);
         if (shouldConvertSourceInquiry(saved)) {
@@ -525,9 +532,19 @@ public class QuotationService {
     // APPROVE / REJECT
     // -------------------------------------------------
     public Quotation updateStatus(Long id, QuotationStatus status) {
+        return updateStatus(id, status, currentUsername());
+    }
+
+    /**
+     * Legacy free-form status change (PUT /status), kept for the list and editor screens.
+     * It still accepts any target, but now records who moved the quotation and when, the
+     * same way the strict workflow endpoints below do.
+     */
+    public Quotation updateStatus(Long id, QuotationStatus status, String username) {
 
         Quotation quotation = quotationRepo.findById(id)
                 .orElseThrow(() -> new RuntimeException("Quotation not found"));
+        QuotationStatus previous = quotation.getStatus();
 
         if (status == QuotationStatus.PENDING_APPROVAL
                 || status == QuotationStatus.APPROVED
@@ -544,12 +561,172 @@ public class QuotationService {
         }
 
         quotation.setStatus(status);
+        stampTransition(quotation, previous, username, null);
         Quotation saved = quotationRepo.save(quotation);
         initialize(saved);
         if (shouldConvertSourceInquiry(saved)) {
             markSourceInquiryConverted(saved);
         }
         return saved;
+    }
+
+    // -------------------------------------------------
+    // APPROVAL WORKFLOW (Transaction Preview)
+    //   DRAFT --submit--> PENDING_APPROVAL --approve--> APPROVED
+    //                                     \--reject--> REJECTED --reopen--> DRAFT
+    //   EXPIRED --reopen--> DRAFT
+    // Strict: each step only runs from its own source status (409 otherwise), so two
+    // people acting on the same quotation cannot both win.
+    // -------------------------------------------------
+
+    public Quotation submitForApproval(Long id, String username) {
+        Quotation quotation = loadForWorkflow(id);
+        requireStatus(quotation, "submitted for approval", QuotationStatus.DRAFT);
+        validateAndCleanQuotationItems(quotation);
+        if (quotation.getValidTill() != null && quotation.getValidTill().isBefore(LocalDate.now())) {
+            throw new IllegalStateException("Quotation " + quotation.getQtnNo() + " expired on "
+                    + quotation.getValidTill() + ". Extend Valid Till before submitting it.");
+        }
+        return transition(quotation, QuotationStatus.PENDING_APPROVAL, username, null);
+    }
+
+    public Quotation approve(Long id, String username, String remarks) {
+        Quotation quotation = loadForWorkflow(id);
+        requireStatus(quotation, "approved", QuotationStatus.PENDING_APPROVAL);
+        validateAndCleanQuotationItems(quotation);
+        validateStockBeforeApproval(quotation);
+        if (quotation.getValidTill() == null) {
+            quotation.setValidTill(LocalDate.now().plusDays(7));
+        }
+        Quotation saved = transition(quotation, QuotationStatus.APPROVED, username, trimToNull(remarks));
+        if (shouldConvertSourceInquiry(saved)) {
+            markSourceInquiryConverted(saved);
+        }
+        return saved;
+    }
+
+    public Quotation reject(Long id, String username, String reason) {
+        Quotation quotation = loadForWorkflow(id);
+        requireStatus(quotation, "rejected", QuotationStatus.PENDING_APPROVAL);
+        String trimmed = trimToNull(reason);
+        if (trimmed == null) {
+            throw new IllegalArgumentException("A reason is required to reject the quotation");
+        }
+        return transition(quotation, QuotationStatus.REJECTED, username, trimmed);
+    }
+
+    /** Back to DRAFT so a rejected or expired quotation can be corrected and resubmitted. */
+    public Quotation reopen(Long id, String username) {
+        Quotation quotation = loadForWorkflow(id);
+        requireStatus(quotation, "reopened as a draft", QuotationStatus.REJECTED, QuotationStatus.EXPIRED);
+        return transition(quotation, QuotationStatus.DRAFT, username, null);
+    }
+
+    private Quotation loadForWorkflow(Long id) {
+        Quotation quotation = quotationRepo.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quotation not found"));
+        branchAccessService.assertTransactionBranchAccessible(quotation.getBranchId(), "Quotation");
+        ownershipAccessService.assertCanAccessRecord(quotation.getCreatedByUserId(), "Quotation");
+        return quotation;
+    }
+
+    private static void requireStatus(Quotation quotation, String action, QuotationStatus... allowed) {
+        for (QuotationStatus s : allowed) {
+            if (quotation.getStatus() == s) return;
+        }
+        throw new IllegalStateException("Quotation " + quotation.getQtnNo() + " is "
+                + quotation.getStatus() + " and cannot be " + action + ".");
+    }
+
+    private Quotation transition(Quotation quotation, QuotationStatus to, String username, String remarks) {
+        QuotationStatus previous = quotation.getStatus();
+        quotation.setStatus(to);
+        stampTransition(quotation, previous, username, remarks);
+        Quotation saved = quotationRepo.save(quotation);
+        initialize(saved);
+        return saved;
+    }
+
+    /**
+     * Records a status change on the quotation's workflow stamps. One rule set for every path
+     * (save, PUT /status, the workflow endpoints) so the preview's stepper reads the same
+     * whichever screen moved the quotation. {@code remarks} is the approval note or the
+     * rejection reason. No-op when the status did not change.
+     */
+    static void stampTransition(Quotation q, QuotationStatus previous, String username, String remarks) {
+        QuotationStatus to = q.getStatus();
+        if (to == null || to == previous) return;
+        LocalDateTime now = LocalDateTime.now();
+        switch (to) {
+            case PENDING_APPROVAL -> {
+                // A fresh submission starts a fresh decision.
+                q.setSubmittedBy(username);
+                q.setSubmittedAt(now);
+                clearApproval(q);
+                clearRejection(q);
+            }
+            case APPROVED -> {
+                q.setApprovedBy(username);
+                q.setApprovedAt(now);
+                q.setApprovalRemarks(remarks);
+                clearRejection(q);
+            }
+            case REJECTED -> {
+                q.setRejectedBy(username);
+                q.setRejectedAt(now);
+                q.setRejectionReason(remarks);
+                clearApproval(q);
+            }
+            case DRAFT -> {
+                // Back to the drafting desk: the old submission/approval no longer applies,
+                // but the last rejection stays visible until it is resubmitted.
+                q.setSubmittedBy(null);
+                q.setSubmittedAt(null);
+                clearApproval(q);
+            }
+            default -> {
+                // CONVERTED / INVOICED / EXPIRED keep the approval trail that led there.
+            }
+        }
+    }
+
+    private static void clearApproval(Quotation q) {
+        q.setApprovedBy(null);
+        q.setApprovedAt(null);
+        q.setApprovalRemarks(null);
+    }
+
+    private static void clearRejection(Quotation q) {
+        q.setRejectedBy(null);
+        q.setRejectedAt(null);
+        q.setRejectionReason(null);
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) return null;
+        String t = value.trim();
+        return t.isEmpty() ? null : t;
+    }
+
+    /**
+     * True when a save would itself approve or reject the quotation (status APPROVED/REJECTED
+     * that the stored row does not already have). QuotationController then requires approve
+     * rights, so the editor's save cannot bypass the approval permission.
+     */
+    @Transactional(readOnly = true)
+    public boolean isDecisionTransition(Quotation incoming) {
+        QuotationStatus to = incoming == null ? null : incoming.getStatus();
+        if (to != QuotationStatus.APPROVED && to != QuotationStatus.REJECTED) return false;
+        if (incoming.getId() == null) return true;
+        return quotationRepo.findById(incoming.getId())
+                .map(existing -> existing.getStatus() != to)
+                .orElse(true);
+    }
+
+    private static String currentUsername() {
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null ? auth.getName() : null;
     }
 
     private boolean shouldConvertSourceInquiry(Quotation quotation) {
@@ -955,6 +1132,8 @@ public class QuotationService {
 
         current.getRevisions().add(0, revision);
         current.setStatus(QuotationStatus.DRAFT);
+        // A revision is a new version: it needs its own submission and approval.
+        current.copyWorkflowStampsFrom(null);
 
         Quotation saved = quotationRepo.save(current);
         initialize(saved);

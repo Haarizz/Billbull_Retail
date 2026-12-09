@@ -37,7 +37,10 @@ import {
    Mail,
    Download,
    Gift,
-   Loader2
+   Loader2,
+   ShieldCheck,
+   Ban,
+   Link2
 } from 'lucide-react';
 import { toast } from 'sonner';
 import CreditVoucherModal from '@billbull/shared/pages/Sales/SalesReturn/components/CreditVoucherModal';
@@ -48,6 +51,9 @@ import ExportDropdown from '../../../components/common/ExportDropdown';
 import PaginationFooter from '../../../components/common/PaginationFooter';
 import DateFilter from '../../../components/common/DateFilter';
 import ReversalModal from './components/ReversalModal';
+import SalesReturnWorkflowDialog from './components/SalesReturnWorkflowDialog';
+import { getSalesReturnLifecycle, SalesLifecycleCard, LifecycleStrip } from '../components/SalesDocumentLifecycle';
+import { usePermissions } from '@billbull/shared/context/PermissionContext';
 import { exportToExcel, exportToPDF } from '@billbull/shared/utils/exportUtils';
 import { generateDocFilename } from '@billbull/shared/utils/filenameUtils';
 import { usePrintDocument } from '../../../hooks/usePrintDocument';
@@ -67,6 +73,8 @@ import {
    deleteSalesReturn,
    updateSalesReturnStatus,
    reverseSalesReturn,
+   cancelSalesReturn,
+   reopenSalesReturn,
    getReturnableBatches
 } from '@billbull/shared/api/salesReturnApi';
 import { getAllSalesInvoices } from '@billbull/shared/api/salesInvoiceApi';
@@ -181,6 +189,14 @@ const SalesReturn = () => {
    const [reversalTarget, setReversalTarget] = useState(null);
    const [reversing, setReversing] = useState(false);
    const [reversalError, setReversalError] = useState('');
+
+   // Approve / Cancel / Reopen from the details drawer (SalesReturnWorkflowDialog).
+   const [workflowStep, setWorkflowStep] = useState(null);
+   const [workflowBusy, setWorkflowBusy] = useState(false);
+   const [workflowError, setWorkflowError] = useState('');
+   const [workflowAuthNeeded, setWorkflowAuthNeeded] = useState(false);
+   const { canEdit: canEditModule } = usePermissions();
+   const canEditReturns = canEditModule('sales.return');
 
    // The unposted return currently open for editing, or null for a brand-new one.
    const [editingDraft, setEditingDraft] = useState(null);
@@ -450,6 +466,7 @@ const SalesReturn = () => {
    const handleCloseDrawer = () => {
       setIsDrawerOpen(false);
       setIsVoucherModalOpen(false);
+      setWorkflowStep(null);
       setTimeout(() => {
          setSelectedReturn(null);
          setDrawerVoucher(null);
@@ -505,8 +522,8 @@ const SalesReturn = () => {
     * but editing needs the per-line conditions, reasons and batch selections.
     */
    const handleLoadReturn = async (ret) => {
-      if (String(ret.status || '').toUpperCase() === 'APPROVED') {
-         alert('This return has already been approved and cannot be modified. Create a reversal instead.');
+      if (['APPROVED', 'REVERSED'].includes(String(ret.status || '').toUpperCase())) {
+         alert(String(ret.status || '').toUpperCase() === 'REVERSED' ? 'This return has been reversed and cannot be modified. Create a new return instead.' : 'This return has already been approved and cannot be modified. Create a reversal instead.');
          return;
       }
       try {
@@ -867,6 +884,100 @@ const SalesReturn = () => {
    };
 
    // ==========================================
+   // WORKFLOW (drawer): approve / cancel / reopen
+   // ==========================================
+   const openWorkflowStep = (step) => {
+      setWorkflowError('');
+      // Ask for supervisor credentials up front only when the return already carries a policy
+      // hint; otherwise the server says so (403) and the same dialog grows the fields.
+      setWorkflowAuthNeeded(step === 'approve' && Boolean(selectedReturn?.authorizationReason));
+      setWorkflowStep(step);
+   };
+
+   const closeWorkflowStep = () => {
+      if (workflowBusy) return;
+      setWorkflowStep(null);
+      setWorkflowError('');
+   };
+
+   /** Re-reads the return the drawer shows (full graph) and refreshes the list behind it. */
+   const refreshSelectedReturn = async (id, fallback) => {
+      let fresh = fallback;
+      try { fresh = await getSalesReturnById(id); } catch { /* keep the step's response */ }
+      if (fresh) {
+         setSelectedReturn((current) => (current && current.id === id ? { ...current, ...fresh } : current));
+         loadDrawerVoucher(fresh);
+      }
+      fetchReturns();
+      fetchStats();
+      return fresh;
+   };
+
+   const runWorkflowStep = async ({ remarks, supervisorUsername, supervisorPassword }) => {
+      const target = selectedReturn;
+      if (!target?.id || !workflowStep) return;
+      setWorkflowBusy(true);
+      setWorkflowError('');
+      try {
+         let result;
+         if (workflowStep === 'approve') {
+            result = await updateSalesReturnStatus(target.id, 'APPROVED', {
+               supervisorUsername, supervisorPassword, remarks: remarks || null,
+            });
+         } else if (workflowStep === 'cancel') {
+            result = await cancelSalesReturn(target.id, remarks);
+         } else {
+            result = await reopenSalesReturn(target.id);
+         }
+         const fresh = await refreshSelectedReturn(target.id, result);
+         setWorkflowStep(null);
+         const no = target.returnNumber;
+         if (workflowStep === 'approve') {
+            const voucherNo = result?.issuedVoucher?.voucherNumber;
+            toast.success(voucherNo ? `Return ${no} posted · voucher ${voucherNo} issued.` : `Return ${no} approved and posted.`);
+         } else if (workflowStep === 'cancel') {
+            toast.success(`Return ${no} cancelled.`);
+         } else {
+            toast.success(`Return ${no} reopened as a draft.`);
+         }
+         return fresh;
+      } catch (err) {
+         const status = err?.response?.status;
+         const msg = err?.response?.data?.message || err?.response?.data?.error || err?.message || 'The step could not be completed.';
+         if (workflowStep === 'approve' && (status === 403 || status === 401)) {
+            // 403 = sign-off required (or the account lacks supervisor rights); 401 = wrong
+            // credentials. Either way the dialog stays open with the fields to retry.
+            setWorkflowAuthNeeded(true);
+            setWorkflowError(supervisorUsername ? msg : '');
+         } else if (status === 409) {
+            // Someone else moved it first: show where it is now.
+            setWorkflowStep(null);
+            toast.error(msg);
+            refreshSelectedReturn(target.id, null);
+         } else {
+            setWorkflowError(workflowStep === 'approve'
+               ? `${msg} Nothing was posted — no stock or refund has moved.`
+               : msg);
+         }
+      } finally {
+         setWorkflowBusy(false);
+      }
+   };
+
+   const drawerLifecycle = selectedReturn
+      ? getSalesReturnLifecycle(selectedReturn, {
+         voucher: drawerVoucher,
+         formatMoney: (v) => `${currency || ''} ${Number(v ?? 0).toFixed(2)}`.trim(),
+      })
+      : { next: null, rows: [] };
+   const drawerStatus = String(selectedReturn?.status || '').toUpperCase();
+   const drawerActions = {
+      approve: canEditReturns && drawerStatus === 'DRAFT' ? { label: 'Approve & post', icon: ShieldCheck, onClick: () => openWorkflowStep('approve') } : null,
+      reopen: canEditReturns && drawerStatus === 'CANCELLED' ? { label: 'Reopen', icon: RotateCcw, onClick: () => openWorkflowStep('reopen') } : null,
+      voucher: drawerVoucher ? { label: 'View voucher', icon: Gift, onClick: () => setIsVoucherModalOpen(true) } : null,
+   };
+
+   // ==========================================
    // RENDER HELPERS
    // ==========================================
    const renderStatusBadge = (status) => {
@@ -1094,9 +1205,9 @@ const SalesReturn = () => {
                                               affordance is removed rather than left to fail. */}
                                           <button
                                              onClick={() => handleLoadReturn(ret)}
-                                             disabled={String(ret.status || '').toUpperCase() === 'APPROVED'}
-                                             title={String(ret.status || '').toUpperCase() === 'APPROVED'
-                                                ? 'Approved returns cannot be edited — create a reversal instead'
+                                             disabled={['APPROVED', 'REVERSED'].includes(String(ret.status || '').toUpperCase())}
+                                             title={['APPROVED', 'REVERSED'].includes(String(ret.status || '').toUpperCase())
+                                                ? 'Approved or reversed returns cannot be edited'
                                                 : 'Edit return'}
                                              className="p-1 hover:bg-slate-200 rounded text-slate-500 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                                           >
@@ -1204,6 +1315,34 @@ const SalesReturn = () => {
                   {/* Drawer Body */}
                   <div className="p-6 overflow-y-auto flex-1 space-y-6">
 
+                     {/* What happens next, with its one-click action */}
+                     <div className="-mt-3">
+                        <LifecycleStrip next={drawerLifecycle.next} actions={drawerActions} />
+                        {(() => {
+                           const chips = [
+                              selectedReturn.linkedInvoice && { label: 'Invoice', ref: selectedReturn.linkedInvoice },
+                              selectedReturn.linkedReceiptNumber && { label: 'Receipt', ref: selectedReturn.linkedReceiptNumber },
+                              drawerVoucher?.voucherNumber && { label: 'Voucher', ref: drawerVoucher.voucherNumber, onClick: () => setIsVoucherModalOpen(true) },
+                              selectedReturn.posSessionId && { label: 'POS session', ref: `#${selectedReturn.posSessionId}` },
+                           ].filter(Boolean);
+                           if (chips.length === 0) return null;
+                           return (
+                              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1 mr-1"><Link2 size={11} /> Related</span>
+                                 {chips.map((c) => {
+                                    const body = <><span className="text-slate-400 font-semibold">{c.label}</span> <span className="font-bold text-slate-700">{c.ref}</span></>;
+                                    return c.onClick ? (
+                                       <button key={c.label} type="button" onClick={c.onClick}
+                                          className="px-2 py-0.5 rounded-full border border-[#FDE6A9] bg-[#FFF8E7] text-[11px] hover:bg-[#FDE6A9]/60 transition-colors">{body}</button>
+                                    ) : (
+                                       <span key={c.label} className="px-2 py-0.5 rounded-full border border-slate-200 bg-slate-50 text-[11px]">{body}</span>
+                                    );
+                                 })}
+                              </div>
+                           );
+                        })()}
+                     </div>
+
                      {/* Summary Quick Stats */}
                      <div className="grid grid-cols-2 gap-4">
                         <div className="p-4 bg-slate-50 rounded-xl border border-slate-100">
@@ -1215,6 +1354,9 @@ const SalesReturn = () => {
                            {renderStatusBadge(selectedReturn.status)}
                         </div>
                      </div>
+
+                     {/* Draft → sign-off → approved & posted → refund → (reversed) */}
+                     <SalesLifecycleCard rows={drawerLifecycle.rows} />
 
                      {/* Header Info */}
                      <div className="bg-white rounded-lg border border-slate-100 p-4 space-y-4">
@@ -1444,19 +1586,50 @@ const SalesReturn = () => {
                      )}
                   </div>
 
-                  {/* Drawer Footer */}
-                  <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-between gap-3 sticky bottom-0">
-                     <button
-                        onClick={() => { handleCloseDrawer(); handleLoadReturn(selectedReturn); }}
-                        disabled={String(selectedReturn.status || '').toUpperCase() === 'APPROVED'}
-                        title={String(selectedReturn.status || '').toUpperCase() === 'APPROVED'
-                           ? 'Approved returns cannot be edited — create a reversal instead'
-                           : undefined}
-                        className="flex-1 px-4 py-2 bg-[#F5C742] rounded-md text-xs font-bold text-slate-900 hover:bg-yellow-400 shadow-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#F5C742]"
-                     >
-                        <Edit size={14} /> Edit Return
-                     </button>
-                     {String(selectedReturn.status || '').toUpperCase() === 'APPROVED' && (
+                  {/* Drawer Footer — the primary button is the return's next step. */}
+                  <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-between gap-2 sticky bottom-0">
+                     {drawerStatus === 'DRAFT' && canEditReturns && (
+                        <button
+                           onClick={() => openWorkflowStep('approve')}
+                           className="flex-1 px-4 py-2 bg-[#F5C742] rounded-md text-xs font-bold text-slate-900 hover:bg-yellow-400 shadow-sm flex items-center justify-center gap-2 transition-colors"
+                        >
+                           <ShieldCheck size={14} /> Approve &amp; Post
+                        </button>
+                     )}
+                     {drawerStatus === 'DRAFT' && canEditReturns && (
+                        <button
+                           onClick={() => { handleCloseDrawer(); handleLoadReturn(selectedReturn); }}
+                           className="px-3 py-2 bg-white border border-slate-200 rounded-md text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1.5 transition-colors"
+                        >
+                           <Edit size={14} /> Edit
+                        </button>
+                     )}
+                     {drawerStatus === 'DRAFT' && canEditReturns && (
+                        <button
+                           onClick={() => openWorkflowStep('cancel')}
+                           className="px-3 py-2 bg-white border border-red-200 rounded-md text-xs font-bold text-red-600 hover:bg-red-50 flex items-center gap-1.5 transition-colors"
+                           title="Abandon this draft — nothing has been posted"
+                        >
+                           <Ban size={14} /> Cancel
+                        </button>
+                     )}
+                     {drawerStatus === 'CANCELLED' && canEditReturns && (
+                        <button
+                           onClick={() => openWorkflowStep('reopen')}
+                           className="flex-1 px-4 py-2 bg-[#F5C742] rounded-md text-xs font-bold text-slate-900 hover:bg-yellow-400 shadow-sm flex items-center justify-center gap-2 transition-colors"
+                        >
+                           <RotateCcw size={14} /> Reopen as Draft
+                        </button>
+                     )}
+                     {(drawerStatus === 'APPROVED' || drawerStatus === 'REVERSED') && (
+                        <button
+                           onClick={() => handlePrint(selectedReturn)}
+                           className="flex-1 px-4 py-2 bg-[#F5C742] rounded-md text-xs font-bold text-slate-900 hover:bg-yellow-400 shadow-sm flex items-center justify-center gap-2 transition-colors"
+                        >
+                           <Printer size={14} /> Print Credit Note
+                        </button>
+                     )}
+                     {drawerStatus === 'APPROVED' && canEditReturns && (
                         <button
                            onClick={() => { setReversalError(''); setReversalTarget(selectedReturn); }}
                            className="px-4 py-2 bg-white border border-amber-200 rounded-md text-xs font-bold text-amber-700 hover:bg-amber-50 flex items-center gap-2 transition-colors"
@@ -1465,9 +1638,12 @@ const SalesReturn = () => {
                            <Undo2 size={14} /> Reverse
                         </button>
                      )}
-                     <button onClick={() => handlePrint(selectedReturn)} className="px-4 py-2 bg-white border border-slate-200 rounded-md text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-2 transition-colors">
-                        <Printer size={14} /> Print Credit Note
-                     </button>
+                     {drawerStatus === 'DRAFT' && (
+                        <button onClick={() => handlePrint(selectedReturn)} title="Print a draft copy"
+                           className="px-3 py-2 bg-white border border-slate-200 rounded-md text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1.5 transition-colors">
+                           <Printer size={14} /> Print
+                        </button>
+                     )}
                   </div>
                </div>
             )}
@@ -1486,6 +1662,20 @@ const SalesReturn = () => {
 
          {/* Rendered only while open, so closing unmounts it and the next reversal starts with
              empty credentials — see the note in ReversalModal. */}
+         {/* Mounted per step so typed supervisor credentials never carry into the next one. */}
+         {workflowStep && selectedReturn && (
+            <SalesReturnWorkflowDialog
+               key={workflowStep}
+               kind={workflowStep}
+               salesReturn={selectedReturn}
+               busy={workflowBusy}
+               authNeeded={workflowAuthNeeded}
+               error={workflowError}
+               onCancel={closeWorkflowStep}
+               onConfirm={runWorkflowStep}
+            />
+         )}
+
          {reversalTarget && <ReversalModal
             salesReturn={reversalTarget}
             submitting={reversing}

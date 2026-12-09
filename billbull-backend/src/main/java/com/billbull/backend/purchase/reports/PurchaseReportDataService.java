@@ -126,9 +126,12 @@ public class PurchaseReportDataService {
             case "period-lock-violations" -> periodLockViolations(data);
             case "missing-documents" -> missingDocuments(data);
             case "audit-trail" -> auditTrail(data);
-            case "grv-register", "grv-reason-analysis", "grv-replacement-pending",
-                    "grv-debit-note-mapping", "debit-note-register", "claim-settlement",
-                    "vendor-claim-history" -> List.of();
+            case "grv-register" -> grvRegister(loadGrvs(dateFrom, dateTo, vendor, branch, search));
+            case "grv-reason-analysis" -> grvReasonAnalysis(loadGrvs(dateFrom, dateTo, vendor, branch, search));
+            case "grv-debit-note-mapping" -> grvDebitNoteMapping(loadGrvs(dateFrom, dateTo, vendor, branch, search));
+            case "debit-note-register" -> debitNoteRegister(loadGrvs(dateFrom, dateTo, vendor, branch, search));
+            // No replacement / claim workflow exists yet: GRVs settle by debit note or GRN clearing.
+            case "grv-replacement-pending", "claim-settlement", "vendor-claim-history" -> List.of();
             default -> vendorMaster(data);
         };
         PurchaseReportDataResponse response = new PurchaseReportDataResponse();
@@ -1040,6 +1043,121 @@ public class PurchaseReportDataService {
 
     private Comparator<Map<String, Object>> byDoubleDesc(String key) {
         return (a, b) -> Double.compare(n(b.get(key)), n(a.get(key)));
+    }
+
+    // ------------------------------------------------------------------ Goods Return Vouchers
+
+    /** Optional so the unit tests that build this service need not provide it. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.billbull.backend.purchase.returns.PurchaseReturnRepository purchaseReturnRepository;
+
+    private List<com.billbull.backend.purchase.returns.PurchaseReturn> loadGrvs(
+            LocalDate dateFrom, LocalDate dateTo, String vendor, String branch, String search) {
+        if (purchaseReturnRepository == null) return List.of();
+        return purchaseReturnRepository.findAllWithItems().stream()
+                .filter(r -> r.getStatus() != com.billbull.backend.purchase.returns.PurchaseReturnStatus.CANCELLED)
+                .filter(r -> dateFrom == null || (r.getReturnDate() != null && !r.getReturnDate().isBefore(dateFrom)))
+                .filter(r -> dateTo == null || (r.getReturnDate() != null && !r.getReturnDate().isAfter(dateTo)))
+                .filter(r -> matchesVendorName(r.getVendorName(), vendor))
+                .filter(r -> matchesBranch(r.getBranch() == null ? null : r.getBranch().getName(),
+                        r.getBranch() == null ? null : r.getBranch().getCode(), branch))
+                .filter(r -> matchesSearch(search, r.getGrvNumber(), r.getVendorName(), r.getSourceNumber(),
+                        r.getLinkedInvoiceNumber(), r.getVendorReference()))
+                .collect(Collectors.toList());
+    }
+
+    private static boolean grvPosted(com.billbull.backend.purchase.returns.PurchaseReturn r) {
+        return r.getStatus() != null && r.getStatus().isPosted();
+    }
+
+    private static boolean grvDebitNote(com.billbull.backend.purchase.returns.PurchaseReturn r) {
+        return grvPosted(r) && r.getSettlementMode() == com.billbull.backend.purchase.returns.GrvSettlementMode.DEBIT_NOTE;
+    }
+
+    /** Draft = Pending, posted = Settled (stock and ledger done), else the status itself. */
+    private static String grvStatusLabel(com.billbull.backend.purchase.returns.PurchaseReturn r) {
+        if (r.getStatus() == null) return "-";
+        return switch (r.getStatus()) {
+            case DRAFT -> "Pending";
+            case POSTED, APPROVED -> "Settled";
+            case REVERSED -> "Reversed";
+            case CANCELLED -> "Cancelled";
+        };
+    }
+
+    private static String grvReasonLabel(String code) {
+        try {
+            var r = com.billbull.backend.purchase.returns.GrvReasonCode.parse(code);
+            return r != null ? r.getLabel() : "Unspecified";
+        } catch (IllegalArgumentException e) {
+            return code;
+        }
+    }
+
+    private List<Map<String, Object>> grvRegister(List<com.billbull.backend.purchase.returns.PurchaseReturn> grvs) {
+        return grvs.stream()
+                .map(r -> row(
+                        "grvNo", r.getGrvNumber(),
+                        "date", r.getReturnDate(),
+                        "grnNo", fallback(r.getSourceNumber(), "-"),
+                        "vendor", r.getVendorName(),
+                        "items", r.getItems().size(),
+                        "value", n(r.getGrandTotal()),
+                        "reason", grvReasonLabel(r.getReasonCode()),
+                        "status", grvStatusLabel(r),
+                        "debitNote", grvDebitNote(r) ? r.getGrvNumber() : "-"))
+                .collect(Collectors.toList());
+    }
+
+    /** Line-level reasons (a line may differ from its header), posted vouchers only. */
+    private List<Map<String, Object>> grvReasonAnalysis(List<com.billbull.backend.purchase.returns.PurchaseReturn> grvs) {
+        Map<String, double[]> byReason = new LinkedHashMap<>();
+        for (var r : grvs) {
+            if (!grvPosted(r)) continue;
+            for (var item : r.getItems()) {
+                String reason = grvReasonLabel(item.getReasonCode() != null ? item.getReasonCode() : r.getReasonCode());
+                double[] agg = byReason.computeIfAbsent(reason, k -> new double[2]);
+                agg[0] += 1;
+                agg[1] += n(item.getLineTotal()) + n(item.getTaxAmount());
+            }
+        }
+        return byReason.entrySet().stream()
+                .sorted((a, b) -> Double.compare(b.getValue()[1], a.getValue()[1]))
+                .map(e -> row("reason", e.getKey(), "count", (int) e.getValue()[0], "value", e.getValue()[1]))
+                .collect(Collectors.toList());
+    }
+
+    private List<Map<String, Object>> grvDebitNoteMapping(List<com.billbull.backend.purchase.returns.PurchaseReturn> grvs) {
+        return grvs.stream()
+                .map(r -> {
+                    boolean dn = grvDebitNote(r);
+                    return row(
+                            "grvNo", r.getGrvNumber(),
+                            "vendor", r.getVendorName(),
+                            "grvValue", n(r.getGrandTotal()),
+                            "debitNote", dn ? r.getGrvNumber() : (grvPosted(r) ? "GRN clearing" : "-"),
+                            "dnValue", dn ? n(r.getGrandTotal()) : 0d,
+                            "matched", grvPosted(r),
+                            "settledDate", grvPosted(r) && r.getPostedAt() != null ? r.getPostedAt().toLocalDate() : "-",
+                            "status", grvStatusLabel(r));
+                })
+                .collect(Collectors.toList());
+    }
+
+    private List<Map<String, Object>> debitNoteRegister(List<com.billbull.backend.purchase.returns.PurchaseReturn> grvs) {
+        return grvs.stream()
+                .filter(r -> r.getSettlementMode() == com.billbull.backend.purchase.returns.GrvSettlementMode.DEBIT_NOTE
+                        && r.getStatus() != com.billbull.backend.purchase.returns.PurchaseReturnStatus.DRAFT)
+                .map(r -> row(
+                        "dnNo", r.getGrvNumber(),
+                        "date", r.getReturnDate(),
+                        "vendor", r.getVendorName(),
+                        "grvNo", r.getGrvNumber(),
+                        "reason", grvReasonLabel(r.getReasonCode()),
+                        "amount", n(r.getGrandTotal()),
+                        "status", grvStatusLabel(r),
+                        "settledDate", r.getPostedAt() != null ? r.getPostedAt().toLocalDate() : "-"))
+                .collect(Collectors.toList());
     }
 
     private static class PurchaseDataset {

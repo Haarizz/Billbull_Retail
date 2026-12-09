@@ -88,6 +88,7 @@ describe('beginEditSettings — draft seeding', () => {
       cartShowBatchNumber: true,
       cartShowSerialNumber: false,
       cartShowExpiryDate: false,
+      costDisplayMode: 'HIDDEN',
       cashDrawerTriggers: 'CASH_PAYMENT,CHANGE_RETURN,CASH_DROP,CASH_OUT,MANUAL_OPEN',
       operatingHoursEnabled: false,
       operatingStartTime: '',

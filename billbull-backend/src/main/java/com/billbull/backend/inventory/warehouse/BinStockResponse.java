@@ -12,6 +12,14 @@ public class BinStockResponse {
     private String serialNumber;
     private Integer quantity;
     private Integer reservedQuantity;
+    /**
+     * The part of {@link #reservedQuantity} that is held in THIS bin: delivery-note lines that
+     * name this bin, and RESERVED batch units here. Warehouse-level claims (sales orders,
+     * delivery-note lines without a bin) are only shared out across bins for display and can be
+     * met from any bin of the warehouse, so they are not included. Moving stock between bins of
+     * one warehouse is limited by this figure only.
+     */
+    private Integer binPinnedReservedQuantity;
     private LocalDate expiryDate;
     private boolean negativeOverride;
 
@@ -93,6 +101,14 @@ public class BinStockResponse {
 
     public void setReservedQuantity(Integer reservedQuantity) {
         this.reservedQuantity = reservedQuantity;
+    }
+
+    public Integer getBinPinnedReservedQuantity() {
+        return binPinnedReservedQuantity;
+    }
+
+    public void setBinPinnedReservedQuantity(Integer binPinnedReservedQuantity) {
+        this.binPinnedReservedQuantity = binPinnedReservedQuantity;
     }
 
     public LocalDate getExpiryDate() {

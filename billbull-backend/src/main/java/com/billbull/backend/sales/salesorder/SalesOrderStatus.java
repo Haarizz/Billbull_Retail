@@ -8,5 +8,7 @@ public enum SalesOrderStatus {
     PARTIALLY_DELIVERED,
     INVOICED,
     DELIVERED,
-    DISPATCHED
+    DISPATCHED,
+    /** Abandoned before any delivery or invoice; holds no stock. Set only by SalesOrderService.cancel. */
+    CANCELLED
 }

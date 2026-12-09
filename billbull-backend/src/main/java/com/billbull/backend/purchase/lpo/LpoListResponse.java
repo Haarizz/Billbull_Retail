@@ -240,4 +240,20 @@ public class LpoListResponse {
     public void setBalanceDue(BigDecimal balanceDue) {
         this.balanceDue = balanceDue;
     }
+
+    /** Who raised the LPO (audit stamp); shown in the Approval Queue. */
+    private String createdBy;
+    /** Approval chain progress, filled only for PENDING_APPROVAL rows. */
+    private String pendingStepName;
+    private Integer approvalStepsTotal;
+    private Integer approvalStepsApproved;
+
+    public String getCreatedBy() { return createdBy; }
+    public void setCreatedBy(String createdBy) { this.createdBy = createdBy; }
+    public String getPendingStepName() { return pendingStepName; }
+    public void setPendingStepName(String pendingStepName) { this.pendingStepName = pendingStepName; }
+    public Integer getApprovalStepsTotal() { return approvalStepsTotal; }
+    public void setApprovalStepsTotal(Integer approvalStepsTotal) { this.approvalStepsTotal = approvalStepsTotal; }
+    public Integer getApprovalStepsApproved() { return approvalStepsApproved; }
+    public void setApprovalStepsApproved(Integer approvalStepsApproved) { this.approvalStepsApproved = approvalStepsApproved; }
 }

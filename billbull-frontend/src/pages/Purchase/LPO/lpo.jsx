@@ -53,6 +53,7 @@ import { createDraftFromLpo } from '../../../api/purchaseInvoiceApi';
 import { ItemDescriptionCell, ItemDescriptionHeader } from '../../../components/ItemDescriptionCell';
 // QA-FAST-ENTRY: inline row search input that auto-opens ProductSelector
 import InlineProductSearchCell from '../../../components/InlineProductSearchCell';
+import VendorQuickFacts from '../../../components/purchase/VendorQuickFacts';
 import { orderRowsForEntryDisplay, entryRowAttrs, isBlankByCodeName, placeEntryLine, findOpenEntryRow } from '../../../utils/entryRowOrder';
 import useEntryRowTable from '../../../hooks/useEntryRowTable';
 import PaginationFooter from '../../../components/common/PaginationFooter';
@@ -109,6 +110,8 @@ import {
   submitLpoForApproval,
   approveLpo,
   rejectLpo,
+  sendLpoEmail,
+  markLpoSentToVendor,
   createLpoAdvancePayment,
   getLpoPaymentVouchers,
   previewLpoLocations
@@ -208,8 +211,24 @@ const mapApiToUi = (data) => {
     items: item.items || [],
     statusColor: getStatusColor(item.status),
     createdFrom: item.createdFrom || 'Manual',
-    warehouseId: item.warehouseId || null
+    warehouseId: item.warehouseId || null,
+    createdBy: item.createdBy || '',
+    pendingStepName: item.pendingStepName || '',
+    approvalStepsTotal: item.approvalStepsTotal ?? null,
+    approvalStepsApproved: item.approvalStepsApproved ?? null
   }));
+};
+
+// Urgency for the Approval Queue, derived from the expected delivery date:
+// overdue or due within 2 days → Urgent, within a week → High, otherwise Normal.
+const getApprovalUrgency = (eta) => {
+  if (!eta) return { label: 'Normal', className: 'bg-slate-100 text-slate-600 border-slate-200' };
+  const today = new Date(new Date().toISOString().slice(0, 10));
+  const days = Math.round((new Date(String(eta).slice(0, 10)) - today) / 86400000);
+  if (Number.isNaN(days)) return { label: 'Normal', className: 'bg-slate-100 text-slate-600 border-slate-200' };
+  if (days <= 2) return { label: days < 0 ? 'Overdue' : 'Urgent', className: 'bg-red-100 text-red-700 border-red-200' };
+  if (days <= 7) return { label: 'High', className: 'bg-orange-100 text-orange-800 border-orange-200' };
+  return { label: 'Normal', className: 'bg-slate-100 text-slate-600 border-slate-200' };
 };
 
 
@@ -295,6 +314,84 @@ const ConfirmationModal = ({ isOpen, onClose, onConfirm, config }) => {
               }`}
           >
             {isApprove ? 'Confirm & Add Stock' : 'Reject Delivery'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// --- APPROVAL DECISION MODAL (approve / reject an LPO with optional remarks) ---
+const ApprovalDecisionModal = ({ decision, onClose, onConfirm }) => {
+  const [remarks, setRemarks] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  if (!decision) return null;
+
+  const isApprove = decision.type === 'approve';
+  const stepInfo = decision.approvalStepsTotal > 1
+    ? `Step ${Math.min((decision.approvalStepsApproved || 0) + 1, decision.approvalStepsTotal)} of ${decision.approvalStepsTotal}${decision.pendingStepName ? ` · ${decision.pendingStepName}` : ''}`
+    : (decision.pendingStepName || '');
+
+  const handleConfirm = async () => {
+    if (!isApprove && !remarks.trim()) {
+      toast.error('Please enter a reason for rejecting this LPO.');
+      return;
+    }
+    setSubmitting(true);
+    const ok = await onConfirm(remarks.trim());
+    if (!ok) setSubmitting(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
+      <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity" onClick={submitting ? undefined : onClose}></div>
+      <div className="relative bg-white rounded-lg shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        <div className="p-6">
+          <div className="flex items-start gap-4">
+            <div className={`flex-shrink-0 h-12 w-12 rounded-full flex items-center justify-center ${isApprove ? 'bg-emerald-100 text-emerald-600' : 'bg-red-100 text-red-600'}`}>
+              {isApprove ? <Check className="h-6 w-6" /> : <X className="h-6 w-6" />}
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-lg font-semibold text-slate-900 mb-1">
+                {isApprove ? 'Approve LPO' : 'Reject LPO'} <span className="font-mono text-base">{decision.lpoNumber}</span>
+              </h3>
+              <p className="text-sm text-slate-500 leading-relaxed">
+                {decision.vendorName || 'No Vendor'}
+                {stepInfo && <span className="block text-xs text-slate-400 mt-0.5">{stepInfo}</span>}
+              </p>
+              <p className="text-sm text-slate-500 leading-relaxed mt-2">
+                {isApprove
+                  ? 'Approving records you as the approver for this step. Once every step is approved the LPO can be sent to the vendor and received.'
+                  : 'Rejecting cancels this LPO. It can be reverted to Draft later and resubmitted.'}
+              </p>
+              <label className="text-xs font-medium text-slate-500 mt-3 mb-1 block">
+                {isApprove ? 'Remarks (optional)' : 'Reason for rejection'}
+              </label>
+              <textarea
+                value={remarks}
+                onChange={(e) => setRemarks(e.target.value)}
+                rows={3}
+                autoFocus
+                className="w-full text-sm border border-slate-200 rounded-md p-2 focus:outline-none focus:ring-2 focus:ring-[#F5C742]/30 focus:border-[#F5C742]"
+                placeholder={isApprove ? 'Add a note for the requester…' : 'Why is this LPO being rejected?'}
+              />
+            </div>
+          </div>
+        </div>
+        <div className="bg-slate-50 px-6 py-4 flex justify-end gap-3 border-t border-slate-100">
+          <button
+            onClick={onClose}
+            disabled={submitting}
+            className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleConfirm}
+            disabled={submitting}
+            className={`px-4 py-2 text-sm font-bold text-white rounded-md shadow-sm disabled:opacity-60 ${isApprove ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'}`}
+          >
+            {submitting ? 'Saving…' : isApprove ? 'Approve' : 'Reject LPO'}
           </button>
         </div>
       </div>
@@ -494,9 +591,18 @@ const ListView = ({ lpos, processedData, onEdit, onView, onPrint, onDownload, ac
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {loading ? (
-                <TableSkeleton cols={9} rows={8} />
+                <TableSkeleton cols={15} rows={8} />
               ) : processedData.length === 0 ? (
-                <tr><td colSpan="14" className="text-center py-8 text-slate-400">No records found.</td></tr>
+                <tr><td colSpan="15" className="text-center py-8 text-slate-400">
+                  No records found.
+                  {(dateRange?.from || dateRange?.to) && (
+                    <span className="block text-[11px] mt-1">
+                      Showing LPOs dated {dateRange.from && dateRange.to && dateRange.from === dateRange.to
+                        ? formatDate(dateRange.from)
+                        : `${dateRange.from ? formatDate(dateRange.from) : '…'} – ${dateRange.to ? formatDate(dateRange.to) : '…'}`}. Widen the date range to see older orders.
+                    </span>
+                  )}
+                </td></tr>
               ) : processedData
                 .map((row, index) => (
                   <tr key={row.lpoNumber} className="hover:bg-slate-50 transition-colors group">
@@ -594,14 +700,14 @@ const ListView = ({ lpos, processedData, onEdit, onView, onPrint, onDownload, ac
                         {row.status === 'PENDING_APPROVAL' && (
                           <>
                             <button
-                              onClick={(e) => { e.stopPropagation(); onApprove(row.dbId); }}
+                              onClick={(e) => { e.stopPropagation(); onApprove(row); }}
                               className="p-1.5 rounded hover:bg-emerald-100 text-emerald-600 hover:text-emerald-700 border border-transparent hover:border-emerald-200"
                               title="Approve LPO"
                             >
                               <Check className="h-3.5 w-3.5" />
                             </button>
                             <button
-                              onClick={(e) => { e.stopPropagation(); onReject(row.dbId); }}
+                              onClick={(e) => { e.stopPropagation(); onReject(row); }}
                               className="p-1.5 rounded hover:bg-red-100 text-red-500 hover:text-red-700 border border-transparent hover:border-red-200"
                               title="Reject LPO"
                             >
@@ -689,7 +795,25 @@ const ListView = ({ lpos, processedData, onEdit, onView, onPrint, onDownload, ac
 // ... [AutoGeneratedView, ApprovalQueueView, HistoryView remain the same] ...
 // Re-including them for completeness
 
-const AutoGeneratedView = ({ suggestions, onReview }) => (
+const SUGGESTION_URGENCY_STYLES = {
+  Critical: 'border-red-200 bg-red-50 text-red-700',
+  High: 'border-amber-200 bg-amber-50 text-amber-700',
+  Normal: 'border-slate-200 bg-slate-50 text-slate-600',
+};
+
+const formatSuggestionQty = (value) => {
+  const n = Number(value ?? 0);
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+};
+
+const LPO_SOURCES = ['MANUAL', 'AUTO_MIN_MAX', 'AUTO_FORECAST', 'GOODS_REQUEST'];
+// A new draft from a suggestion carries `source`; a saved LPO reports it as `createdFrom`.
+const resolveLpoSource = (data) => [data?.source, data?.createdFrom].find(v => LPO_SOURCES.includes(v)) || 'MANUAL';
+
+const AutoGeneratedView = ({ suggestions, onReview, onRefresh, onDiscard, refreshing = false }) => {
+  const [expandedId, setExpandedId] = useState(null);
+
+  return (
   <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
     <div className="bg-white border border-slate-200 rounded-lg p-4 md:p-6 shadow-sm">
       <div className="flex justify-between items-start mb-6">
@@ -698,41 +822,52 @@ const AutoGeneratedView = ({ suggestions, onReview }) => (
             <Zap className="h-4 w-4 text-[#F5C742]" />
             <h3 className="font-semibold text-slate-800">Auto-Generated LPO Suggestions</h3>
           </div>
-          <p className="text-sm text-slate-500">System-suggested purchase orders based on reorder rules, forecasting & stock levels</p>
+          <p className="text-sm text-slate-500">Products at or below their reorder level (or min stock), counting stock already on order, grouped by vendor</p>
         </div>
-        <button className="h-8 px-3 border border-slate-200 rounded-md bg-white hover:bg-slate-50 text-slate-600 flex items-center gap-1.5 text-xs font-medium transition-colors">
-          <RefreshCw className="h-3 w-3" /> Refresh Suggestions
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={refreshing}
+          className="h-8 px-3 border border-slate-200 rounded-md bg-white hover:bg-slate-50 text-slate-600 flex items-center gap-1.5 text-xs font-medium transition-colors disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} /> {refreshing ? 'Refreshing…' : 'Refresh Suggestions'}
         </button>
       </div>
 
       <div className="space-y-4">
         {suggestions.length === 0 ? (
           <p className="text-sm text-slate-400 italic p-4 text-center">
-            No suggestions available at this time.
+            No suggestions right now. Products appear here once their stock falls to their reorder level or min stock (set under Product → Inventory).
           </p>
-        ) : suggestions.map((card) => (
-          <div key={card.id} className="border border-slate-200 rounded-lg p-5 flex flex-col md:flex-row gap-6 items-center bg-white hover:shadow-md transition-shadow">
+        ) : suggestions.map((card) => {
+          const expanded = expandedId === card.id;
+          return (
+          <div key={card.id} className="border border-slate-200 rounded-lg bg-white hover:shadow-md transition-shadow">
+          <div className="p-5 flex flex-col md:flex-row gap-6 items-center">
             <div className="flex-1 space-y-3 w-full">
               <div className="flex items-center gap-3">
                 <span className="font-mono text-xs font-bold text-purple-600 bg-purple-50 px-2 py-0.5 rounded">
                   {card.id}
                 </span>
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${card.urgencyColor || 'border-slate-200 bg-slate-50 text-slate-600'}`}>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${SUGGESTION_URGENCY_STYLES[card.urgency] || SUGGESTION_URGENCY_STYLES.Normal}`}>
                   {card.urgency || 'Normal'}
                 </span>
+                {card.warehouseName && (
+                  <span className="text-[10px] text-slate-500">→ {card.warehouseName}</span>
+                )}
               </div>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
                 <div>
                   <div className="text-xs text-slate-500 mb-1">Vendor</div>
-                  <div className="font-semibold text-slate-900 text-sm">{card.vendor}</div>
+                  <div className={`font-semibold text-sm ${card.vendorId ? 'text-slate-900' : 'text-slate-400 italic'}`}>{card.vendor}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-slate-500 mb-1">Total Value</div>
+                  <div className="text-xs text-slate-500 mb-1">Est. Value (at cost)</div>
                   <CurrencyAmount value={card.value} className="font-bold text-[#F5C742] text-sm" />
                 </div>
                 <div>
                   <div className="text-xs text-slate-500 mb-1">Items</div>
-                  <div className="font-semibold text-slate-900 text-sm">{card.items} items</div>
+                  <div className="font-semibold text-slate-900 text-sm">{card.items} {card.items === 1 ? 'item' : 'items'}</div>
                 </div>
                 <div>
                   <div className="text-xs text-slate-500 mb-1">Based On</div>
@@ -748,29 +883,77 @@ const AutoGeneratedView = ({ suggestions, onReview }) => (
             </div>
             <div className="flex flex-col gap-2 w-full md:w-auto">
               <button
+                type="button"
                 className="h-8 px-4 rounded bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 text-xs font-bold flex items-center justify-center gap-2"
-                onClick={() => onReview(card)}
+                onClick={() => setExpandedId(expanded ? null : card.id)}
               >
-                <Eye className="h-3 w-3" /> Review Details
+                {expanded ? <ChevronUp className="h-3 w-3" /> : <Eye className="h-3 w-3" />} {expanded ? 'Hide Details' : 'Review Details'}
               </button>
               <button
+                type="button"
                 className="h-8 px-4 rounded border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center justify-center gap-2"
                 onClick={() => onReview(card)}
               >
-                <SquarePen className="h-3 w-3" /> Edit Before Approve
+                <SquarePen className="h-3 w-3" /> Create Draft LPO
               </button>
-              <button className="h-8 px-4 rounded border border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => onDiscard(card)}
+                className="h-8 px-4 rounded border border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium flex items-center justify-center gap-2"
+                title="Hide this suggestion until the next refresh"
+              >
                 <X className="h-3 w-3" /> Discard
               </button>
             </div>
           </div>
-        ))}
+          {expanded && (
+            <div className="border-t border-slate-100 px-5 pb-4 overflow-x-auto">
+              <table className="w-full text-xs mt-3">
+                <thead>
+                  <tr className="text-left text-slate-500">
+                    <th className="py-1.5 pr-3 font-medium">Code</th>
+                    <th className="py-1.5 pr-3 font-medium">Item</th>
+                    <th className="py-1.5 pr-3 font-medium text-right">On Hand</th>
+                    <th className="py-1.5 pr-3 font-medium text-right">On Order</th>
+                    <th className="py-1.5 pr-3 font-medium text-right">Reorder / Min</th>
+                    <th className="py-1.5 pr-3 font-medium text-right">Max</th>
+                    <th className="py-1.5 pr-3 font-medium text-right">Suggested Qty</th>
+                    <th className="py-1.5 pr-3 font-medium text-right">Unit Cost</th>
+                    <th className="py-1.5 font-medium">Urgency</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(card.lines || []).map(line => (
+                    <tr key={line.productId} className="border-t border-slate-100">
+                      <td className="py-1.5 pr-3 font-mono text-slate-600">{line.itemCode}</td>
+                      <td className="py-1.5 pr-3 text-slate-800">{line.itemName}</td>
+                      <td className="py-1.5 pr-3 text-right">{formatSuggestionQty(line.onHand)}</td>
+                      <td className="py-1.5 pr-3 text-right">{formatSuggestionQty(line.onOrder)}</td>
+                      <td className="py-1.5 pr-3 text-right">{line.reorderLevel || line.minStock || '-'}</td>
+                      <td className="py-1.5 pr-3 text-right">{line.maxStock || '-'}</td>
+                      <td className="py-1.5 pr-3 text-right font-semibold">{line.quantity} {line.uom}</td>
+                      <td className="py-1.5 pr-3 text-right"><CurrencyAmount value={line.unitPrice} /></td>
+                      <td className="py-1.5">
+                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${SUGGESTION_URGENCY_STYLES[line.urgency] || SUGGESTION_URGENCY_STYLES.Normal}`}>
+                          {line.urgency}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          </div>
+          );
+        })}
       </div>
     </div>
   </div>
-);
+  );
+};
 
-const ApprovalQueueView = ({ queue, onApprove, onReject }) => {
+const ApprovalQueueView = ({ queue, onApprove, onReject, onView, currencyLabel }) => {
   const formatDate = (dateString) => formatDisplayDate(dateString);
 
   return (
@@ -799,43 +982,68 @@ const ApprovalQueueView = ({ queue, onApprove, onReject }) => {
                   <th className="p-3 font-medium text-nowrap">Created By</th>
                   <th className="p-3 font-medium text-nowrap">Date</th>
                   <th className="p-3 font-medium text-right text-nowrap">Value</th>
+                  <th className="p-3 font-medium text-nowrap">Awaiting</th>
                   <th className="p-3 font-medium text-nowrap">Urgency</th>
                   <th className="p-3 font-medium text-center text-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {queue.map((item) => (
+                {queue.map((item) => {
+                  const urgency = getApprovalUrgency(item.eta);
+                  return (
                   <tr key={item.lpoNumber} className="hover:bg-slate-50">
-                    <td className="p-3 font-mono font-semibold text-[#F5C742]">
+                    <td
+                      className="p-3 font-mono font-semibold text-[#F5C742] cursor-pointer hover:underline"
+                      onClick={() => onView && onView(item)}
+                    >
                       {item.lpoNumber}
                     </td>
                     <td className="p-3 font-medium text-slate-800">
-                      {item.vendorName || item.vendor}
+                      {item.vendorName || item.vendor || 'No Vendor'}
                     </td>
                     <td className="p-3 text-slate-600">
-                      {item.createdBy || 'System'}
+                      {item.createdBy || <span className="text-slate-300">—</span>}
                     </td>
                     <td className="p-3 text-slate-600">
                       {formatDate(item.date)}
                     </td>
                     <td className="p-3 text-right font-bold text-slate-900">
-                      <CurrencyAmount value={item.totalValue} />
+                      <CurrencyAmount value={item.totalValue} currency={currencyLabel} />
+                    </td>
+                    <td className="p-3 text-slate-600">
+                      {item.approvalStepsTotal ? (
+                        <div className="whitespace-nowrap">
+                          <div className="font-medium text-slate-700">{item.pendingStepName || 'Approver'}</div>
+                          {item.approvalStepsTotal > 1 && (
+                            <div className="text-[10px] text-slate-400">
+                              Step {Math.min((item.approvalStepsApproved || 0) + 1, item.approvalStepsTotal)} of {item.approvalStepsTotal}
+                            </div>
+                          )}
+                        </div>
+                      ) : <span className="text-slate-500">Any approver</span>}
                     </td>
                     <td className="p-3">
-                      <span className="bg-orange-100 text-orange-800 px-2 py-0.5 rounded text-[10px] font-bold border border-orange-200">
-                        {item.urgency || 'Normal'}
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${urgency.className}`} title={item.eta ? `ETA ${formatDate(item.eta)}` : 'No ETA set'}>
+                        {urgency.label}
                       </span>
                     </td>
                     <td className="p-3">
                       <div className="flex items-center justify-center gap-2">
                         <button
-                          onClick={() => onApprove(item.dbId)}
+                          onClick={() => onView && onView(item)}
+                          className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
+                          title="View LPO"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => onApprove(item)}
                           className="flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded text-xs font-bold transition-colors"
                         >
                           <Check className="h-3 w-3" /> Approve
                         </button>
                         <button
-                          onClick={() => onReject(item.dbId)}
+                          onClick={() => onReject(item)}
                           className="flex items-center gap-1 border border-red-200 text-red-600 hover:bg-red-50 px-3 py-1.5 rounded text-xs font-medium transition-colors"
                         >
                           <X className="h-3 w-3" /> Reject
@@ -843,7 +1051,8 @@ const ApprovalQueueView = ({ queue, onApprove, onReject }) => {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -853,7 +1062,7 @@ const ApprovalQueueView = ({ queue, onApprove, onReject }) => {
   );
 };
 
-const HistoryView = ({ lpos }) => {
+const HistoryView = ({ lpos, onView, onPrint, onDownload, currencyLabel }) => {
   const formatDate = (dateString) => formatDisplayDate(dateString);
 
   return (
@@ -881,19 +1090,25 @@ const HistoryView = ({ lpos }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
+              {lpos.length === 0 && (
+                <tr><td colSpan="7" className="text-center py-8 text-slate-400">No LPOs yet.</td></tr>
+              )}
               {lpos.map((row) => (
                 <tr key={row.lpoNumber} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-4 py-3 font-mono font-semibold text-[#F5C742]">
+                  <td
+                    className="px-4 py-3 font-mono font-semibold text-[#F5C742] cursor-pointer hover:underline"
+                    onClick={() => onView && onView(row)}
+                  >
                     {row.lpoNumber}
                   </td>
                   <td className="px-4 py-3 text-slate-600">
                     {formatDate(row.date)}
                   </td>
                   <td className="px-4 py-3 text-slate-800 font-medium">
-                    {row.vendorName}
+                    {row.vendorName || 'No Vendor'}
                   </td>
                   <td className="px-4 py-3 text-right font-bold text-slate-900">
-                    <CurrencyAmount value={row.totalValue} />
+                    <CurrencyAmount value={row.totalValue} currency={currencyLabel} />
                   </td>
                   <td className="px-4 py-3">
                     <span className={`text-[10px] font-semibold px-2.5 py-0.5 rounded border whitespace-nowrap ${row.statusColor || 'bg-slate-100 text-slate-600'}`}>
@@ -910,18 +1125,21 @@ const HistoryView = ({ lpos }) => {
                       <button
                         className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
                         title="View"
+                        onClick={() => onView && onView(row)}
                       >
                         <Eye className="h-3 w-3" />
                       </button>
                       <button
                         className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
                         title="Print"
+                        onClick={() => onPrint && onPrint(row)}
                       >
                         <Printer className="h-3 w-3" />
                       </button>
                       <button
                         className="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-slate-900"
                         title="Download"
+                        onClick={() => onDownload && onDownload(row)}
                       >
                         <FileDown className="h-3 w-3" />
                       </button>
@@ -941,7 +1159,7 @@ const HistoryView = ({ lpos }) => {
 // EDITOR COMPONENT (UPDATED FOR VIEW ONLY)
 // ==========================================
 
-const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrint, onPrintForm, onDownload, onExportExcel, onRevert, isReadOnly, followUpNotes }) => {
+const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrint, onPrintForm, onDownload, onExportExcel, onRevert, onApprovalDone, isReadOnly, followUpNotes }) => {
   const { company } = useCompany();
   const currencyLabel = resolveCurrencyDisplayCode(company);
   // --- Editor Logic ---
@@ -1426,7 +1644,7 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
         vendorName: formData.vendorName || '',
         vendorCode: selectedVendor?.code || '',
         vendorId: selectedVendor?.id || formData.vendorId || null,
-        source: 'MANUAL',
+        source: resolveLpoSource(formData),
         expectedDeliveryDate: formData.expectedDeliveryDate || null,
         purchaseType: formData.purchaseType || 'REGULAR',
         buyerAssigned: formData.buyerAssigned || 'SYSTEM',
@@ -1476,7 +1694,7 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
         vendorName: formData.vendorName || '',
         vendorCode: selectedVendor?.code || '',
         vendorId: selectedVendor?.id || formData.vendorId || null,
-        source: 'MANUAL',
+        source: resolveLpoSource(formData),
         expectedDeliveryDate: formData.expectedDeliveryDate || null,
         purchaseType: formData.purchaseType || 'REGULAR',
         buyerAssigned: formData.buyerAssigned || 'SYSTEM',
@@ -1535,36 +1753,42 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
     <div className="flex-1 flex flex-col min-h-0">
       {/* Scrollable body: only this region scrolls; the action bar below stays pinned */}
       <div className="flex-1 min-h-0 overflow-y-auto space-y-6 pb-4">
-      {/* Vendor + PO Information — unified inline row/panel (Vendor picker on the left,
-          LPO Number/Date/Expected Delivery/Purchase Type/Reference inline on the right,
-          Delivery Location below) to match the Quotations reference layout.
-          Fields/handlers unchanged; only labels/containers restyled. */}
-      <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-4 space-y-4">
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,320px)_1fr] gap-4 lg:gap-6">
-          {/* Vendor picker */}
-          <div className="space-y-2 lg:border-r lg:border-slate-100 lg:pr-6">
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-slate-400" />
-              <h3 className="font-semibold text-sm text-slate-700">Vendor</h3>
+      {/* Vendor + PO Information — one card: vendor summary on the left (1/3),
+          PO fields in an aligned label-above-input grid on the right (2/3). */}
+      <div className="bg-white border border-slate-200 rounded-lg shadow-sm">
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
+          {/* Vendor */}
+          <div className="p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-slate-400" />
+                <h3 className="font-semibold text-sm text-slate-700">Vendor</h3>
+              </div>
+              {formData.vendorName && !isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => setIsVendorSearchOpen(true)}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-800 flex items-center gap-1"
+                >
+                  <Search className="h-3 w-3" /> Change
+                </button>
+              )}
             </div>
             {formData.vendorName ? (
-              <div className="bg-slate-50 border border-slate-200 rounded-md p-4 relative group">
-                <button
-                  onClick={() => !isReadOnly && setIsVendorSearchOpen(true)}
-                  disabled={isReadOnly}
-                  className="absolute top-2 right-2 p-1.5 opacity-0 group-hover:opacity-100 hover:bg-slate-200 rounded-md transition-all text-slate-500"
-                  title="Change Vendor"
-                >
-                  <Search className="h-4 w-4" />
-                </button>
-                <div className="font-bold text-slate-800 text-sm mb-1">{formData.vendorName}</div>
-                <div className="text-xs text-slate-500">Code: {formData.vendorCode || 'N/A'}</div>
+              <div className="bg-slate-50 border border-slate-200 rounded-md p-3">
+                <div className="font-bold text-slate-800 text-sm truncate" title={formData.vendorName}>{formData.vendorName}</div>
+                <div className="text-xs text-slate-500 mt-0.5">Code: {formData.vendorCode || 'N/A'}</div>
+                <VendorQuickFacts
+                  vendor={findVendorRecord(vendors, formData.vendorId, formData.vendorCode, formData.vendorName)}
+                  className="mt-2 pt-2 border-t border-slate-200"
+                />
               </div>
             ) : (
               <button
+                type="button"
                 onClick={() => !isReadOnly && setIsVendorSearchOpen(true)}
                 disabled={isReadOnly}
-                className="w-full flex items-center justify-between px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white hover:bg-slate-50 transition-colors"
+                className="w-full h-9 flex items-center justify-between px-3 border border-slate-200 rounded-md text-sm bg-white hover:bg-slate-50 transition-colors"
               >
                 <span className="text-slate-400">Select Vendor...</span>
                 <Search className="h-4 w-4 text-slate-400" />
@@ -1579,48 +1803,35 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
               vendors={vendors}
               selectedCode={formData.vendorCode || ''}
             />
-
-            {formData.vendorName && (
-              <div className="bg-slate-50 rounded p-3 text-xs space-y-2 border border-slate-100">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Vendor Rating</span>
-                  <div className="flex text-[#F5C742]">★★★★☆</div>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Payment Terms</span>
-                  <span className="font-medium text-slate-900">Net 30</span>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* PO Information */}
-          <div className="space-y-3">
+          <div className="p-4 space-y-3 lg:col-span-2">
             <div className="flex items-center gap-2">
               <ShoppingCart className="h-4 w-4 text-slate-400" />
               <h3 className="font-semibold text-sm text-slate-700">PO Information</h3>
             </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-              <div className="flex items-center gap-2">
-                <label className="text-xs font-semibold text-slate-500 shrink-0">LPO Number</label>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3">
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">LPO Number</label>
                 <input
                   type="text"
                   value={formData.lpoNumber || 'New LPO'}
                   readOnly
-                  className="w-32 text-sm bg-slate-50 border border-slate-200 rounded p-1.5 text-slate-500 font-mono"
+                  className="w-full h-9 text-sm bg-slate-50 border border-slate-200 rounded-md px-2 text-slate-500 font-mono"
                 />
               </div>
-              <div className="flex items-center gap-2">
-                <label className="text-xs font-semibold text-slate-500 shrink-0">Date</label>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Date</label>
                 <input
                   type="text"
                   value={formData.date}
                   readOnly
-                  className="w-28 text-sm bg-slate-50 border border-slate-200 rounded p-1.5 text-slate-500"
+                  className="w-full h-9 text-sm bg-slate-50 border border-slate-200 rounded-md px-2 text-slate-500"
                 />
               </div>
-              <div className="flex items-center gap-2">
-                <label className="text-xs font-semibold text-slate-500 shrink-0">Expected Delivery Date</label>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Expected Delivery</label>
                 <input
                   type="date"
                   value={formData.expectedDeliveryDate}
@@ -1630,11 +1841,11 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
                     expectedDeliveryDate: e.target.value
                   }))}
                   disabled={isReadOnly}
-                  className="w-36 text-sm border border-slate-200 rounded-md py-1.5 px-2 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
+                  className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
                 />
               </div>
-              <div className="flex items-center gap-2">
-                <label className="text-xs font-semibold text-slate-500 shrink-0">Purchase Type</label>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Purchase Type</label>
                 <SearchableDropdown
                   options={[
                     { value: 'REGULAR', label: 'Regular' },
@@ -1647,11 +1858,11 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
                   }))}
                   placeholder="Select Type"
                   disabled={isReadOnly}
-                  className="w-36"
+                  className="w-full"
                 />
               </div>
-              <div className="flex items-center gap-2">
-                <label className="text-xs font-semibold text-slate-500 shrink-0">Reference Document</label>
+              <div className="col-span-2 min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Reference Document</label>
                 <input
                   type="text"
                   placeholder="GR-00019, Sales Order..."
@@ -1661,31 +1872,31 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
                     referenceDocument: e.target.value
                   }))}
                   disabled={isReadOnly}
-                  className="w-44 text-sm border border-slate-200 rounded-md py-1.5 px-2 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
+                  className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
                 />
               </div>
-            </div>
-            <div ref={locationSectionRef}>
-              <label className="text-xs font-medium mb-1 flex items-center gap-1">
-                <span className={locationError ? 'text-red-600' : 'text-slate-500'}>Delivery Location</span>
-                {locationError && <span className="text-red-500">*</span>}
-                {!formData.binId && !locationError && receivingLocationHint(locationMode) && (
-                  <span className="text-slate-400 font-normal">{receivingLocationHint(locationMode)}</span>
-                )}
-              </label>
-              <LocationSelector
-                value={{
-                  warehouseId: formData.warehouseId,
-                  warehouseName: formData.warehouseName,
-                  zoneId: formData.zoneId,
-                  locatorId: formData.locatorId,
-                  binId: formData.binId
-                }}
-                onChange={handleLocationChange}
-                disabled={isReadOnly}
-                className="w-full max-w-md"
-                error={locationError}
-              />
+              <div ref={locationSectionRef} className="col-span-2 min-w-0">
+                <label className="text-xs font-medium mb-1 flex items-center gap-1 min-w-0">
+                  <span className={locationError ? 'text-red-600' : 'text-slate-500'}>Delivery Location</span>
+                  {locationError && <span className="text-red-500">*</span>}
+                  {!formData.binId && !locationError && receivingLocationHint(locationMode) && (
+                    <span className="text-slate-400 font-normal truncate">{receivingLocationHint(locationMode)}</span>
+                  )}
+                </label>
+                <LocationSelector
+                  value={{
+                    warehouseId: formData.warehouseId,
+                    warehouseName: formData.warehouseName,
+                    zoneId: formData.zoneId,
+                    locatorId: formData.locatorId,
+                    binId: formData.binId
+                  }}
+                  onChange={handleLocationChange}
+                  disabled={isReadOnly}
+                  className="w-full"
+                  error={locationError}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1975,6 +2186,10 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
                   const isApproved = step.status === 'APPROVED';
                   const isRejected = step.status === 'REJECTED';
                   const isPending = step.status === 'PENDING';
+                  // Only the first PENDING step is actually waiting on someone; later ones are queued.
+                  const isAwaiting = isPending
+                    && formData.status === 'PENDING_APPROVAL'
+                    && formData.approvalHistory.findIndex(s => s.status === 'PENDING') === idx;
 
                   return (
                     <div key={idx} className="relative z-10 flex gap-3">
@@ -1991,9 +2206,10 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
                           <div className="text-xs font-bold text-slate-800">{step.displayName}</div>
                           <span className={`${isApproved ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
                             isRejected ? 'bg-red-50 text-red-700 border-red-200' :
-                              'bg-yellow-50 text-yellow-700 border-yellow-200'
+                              isAwaiting ? 'bg-yellow-50 text-yellow-700 border-yellow-200' :
+                                'bg-slate-50 text-slate-500 border-slate-200'
                             } text-[10px] px-1.5 rounded border whitespace-nowrap`}>
-                            {step.status}
+                            {isAwaiting ? 'AWAITING' : step.status}
                           </span>
                         </div>
                         {step.approvedBy && <div className="text-[10px] text-slate-500 font-medium">{step.approvedBy}</div>}
@@ -2015,7 +2231,7 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
                 <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Approval Remarks</label>
                 <textarea
                   className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-yellow-400 transition-colors"
-                  placeholder="Optional remarks (e.g. Price verified)..."
+                  placeholder="Remarks (optional to approve, required to reject)..."
                   rows={2}
                   value={approvalRemarks}
                   onChange={(e) => setApprovalRemarks(e.target.value)}
@@ -2023,11 +2239,16 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
                 <div className="flex gap-2">
                   <button
                     onClick={async () => {
+                      if (!approvalRemarks.trim()) {
+                        toast.error('Please enter a reason for rejecting this LPO.');
+                        return;
+                      }
                       try {
                         setLoading(true);
-                        await approvalWorkflowApi.reject(formData.dbId, approvalRemarks);
+                        await approvalWorkflowApi.reject(formData.dbId, approvalRemarks.trim());
                         toast.success("LPO Rejected");
-                        window.location.reload();
+                        setApprovalRemarks('');
+                        if (onApprovalDone) await onApprovalDone(formData); else window.location.reload();
                       } catch (err) {
                         toast.error(err.response?.data?.message || "Rejection failed");
                       } finally {
@@ -2043,9 +2264,10 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
                     onClick={async () => {
                       try {
                         setLoading(true);
-                        await approvalWorkflowApi.approve(formData.dbId, approvalRemarks);
+                        await approvalWorkflowApi.approve(formData.dbId, approvalRemarks.trim());
                         toast.success("LPO Approved");
-                        window.location.reload();
+                        setApprovalRemarks('');
+                        if (onApprovalDone) await onApprovalDone(formData); else window.location.reload();
                       } catch (err) {
                         toast.error(err.response?.data?.message || "Approval failed");
                       } finally {
@@ -2078,9 +2300,17 @@ const EditorView = ({ initialData, vendors, warehouses, onSave, onSubmit, onPrin
             </span>
           </div>
           <div className="flex flex-wrap justify-center xl:justify-end items-center gap-2 w-full xl:w-auto">
-            {initialData?.status !== 'DRAFT' && initialData?.status !== 'CANCELLED' && (
+            {/* Revert is allowed until goods arrive; a rejected LPO (CANCELLED + REJECTED) can be reworked. */}
+            {initialData?.dbId && (
+              ['PENDING_APPROVAL', 'APPROVED', 'SENT_TO_VENDOR'].includes(initialData?.status)
+              || (initialData?.status === 'CANCELLED' && initialData?.approvalStatus === 'REJECTED')
+            ) && !(Number(initialData?.receivedPercentage) > 0) && (
               <button
-                onClick={() => onRevert(initialData.dbId)}
+                onClick={() => {
+                  if (window.confirm(`Revert ${initialData.lpoNumber || 'this LPO'} to Draft? Its approvals will be cleared and it must be submitted again.`)) {
+                    onRevert(initialData.dbId);
+                  }
+                }}
                 disabled={loading}
                 className="flex-1 xl:flex-none px-4 py-2 bg-slate-800 text-white rounded hover:bg-slate-900 font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap disabled:opacity-50"
               >
@@ -2184,10 +2414,22 @@ const LPOList = () => {
   const [historyPage, setHistoryPage] = useState(0);
   const [historyData, setHistoryData] = useState({ content: [], totalElements: 0, totalPages: 0 });
   const [autoSuggestions, setAutoSuggestions] = useState([]);
+  const [refreshingSuggestions, setRefreshingSuggestions] = useState(false);
+  // Suggestions discarded this visit; cleared when the user refreshes.
+  const [discardedSuggestionIds, setDiscardedSuggestionIds] = useState(() => new Set());
+  const visibleSuggestions = useMemo(
+    () => autoSuggestions.filter(s => !discardedSuggestionIds.has(s.id)),
+    [autoSuggestions, discardedSuggestionIds]
+  );
   const [currentEditorData, setCurrentEditorData] = useState(null);
   const [vendors, setVendors] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  // Summary-card counts follow the list's date/search/vendor filters; the all-time
+  // counts drive the Approval Queue badge so nothing pending is hidden by "Today".
   const [lpoStatusCounts, setLpoStatusCounts] = useState({});
+  const [allTimeCounts, setAllTimeCounts] = useState({});
+  // { type: 'approve' | 'reject', ...row } while the approval dialog is open.
+  const [approvalDecision, setApprovalDecision] = useState(null);
   // products state removed — ProductSelector fetches its own data from backend
   const [loading, setLoading] = useState(false);
   const [isViewOnly, setIsViewOnly] = useState(false);
@@ -2261,10 +2503,10 @@ const LPOList = () => {
         getLpoStatusCounts().catch(() => ({}))
       ]);
 
-      setAutoSuggestions(suggestionsData);
+      setAutoSuggestions(Array.isArray(suggestionsData) ? suggestionsData : []);
       setVendors(vendorsData);
       setWarehouses(warehousesData);
-      setLpoStatusCounts(statusCounts || {});
+      setAllTimeCounts(statusCounts || {});
 
     } catch (error) {
       console.error('Failed to load data:', error);
@@ -2293,14 +2535,17 @@ const LPOList = () => {
       Number(lpoStatusCounts.SENT_TO_VENDOR || 0) +
       Number(lpoStatusCounts.PARTIALLY_RECEIVED || 0);
     const completed = Number(lpoStatusCounts.COMPLETED || 0);
+    // Pending approvals outside the selected dates still need someone to act on them.
+    const pendingAllTime = Number(allTimeCounts.PENDING_APPROVAL || 0);
+    const pendingSub = pendingAllTime > pendingApproval ? `${pendingAllTime} in total` : null;
 
     return [
       { label: 'Total LPOs', value: total, accent: 'blue', filter: 'All LPOs', sub: null },
-      { label: 'Pending Approval', value: pendingApproval, accent: 'yellow', filter: 'Pending Approval', sub: null },
+      { label: 'Pending Approval', value: pendingApproval, accent: 'yellow', filter: 'Pending Approval', sub: pendingSub },
       { label: 'Open Receiving', value: openReceiving, accent: 'blue', filter: 'All LPOs', sub: null },
       { label: 'Completed', value: completed, accent: 'emerald', filter: 'Completed', sub: null },
     ];
-  }, [lpoStatusCounts]);
+  }, [lpoStatusCounts, allTimeCounts]);
 
   // Reset to the first page whenever a filter changes.
   useEffect(() => {
@@ -2337,6 +2582,22 @@ const LPOList = () => {
     if (activeNavTab === "list") fetchListPage();
   }, [activeNavTab, fetchListPage]);
 
+  // Summary cards use the same date/search/vendor filters as the list so the
+  // numbers always describe the rows underneath them.
+  const fetchFilteredCounts = useCallback(async () => {
+    const counts = await getLpoStatusCounts({
+      search: debouncedSearch,
+      dateFrom: dateRange.from,
+      dateTo: dateRange.to,
+      vendor: selectedVendor,
+    }).catch(() => null);
+    if (counts) setLpoStatusCounts(counts);
+  }, [debouncedSearch, dateRange.from, dateRange.to, selectedVendor]);
+
+  useEffect(() => {
+    if (activeNavTab === "list") fetchFilteredCounts();
+  }, [activeNavTab, fetchFilteredCounts]);
+
   // Approval Queue tab — server-paginated PENDING_APPROVAL rows.
   const fetchApprovalQueue = useCallback(async () => {
     try {
@@ -2347,8 +2608,12 @@ const LPOList = () => {
         lpoNumber: p.lpoNumber,
         vendorName: p.vendorName,
         date: p.date,
+        eta: p.eta,
         totalValue: p.totalValue,
-        urgency: "Normal",
+        createdBy: p.createdBy,
+        pendingStepName: p.pendingStepName,
+        approvalStepsTotal: p.approvalStepsTotal,
+        approvalStepsApproved: p.approvalStepsApproved,
       })));
       setApprovalMeta({ totalElements: res.totalElements || 0, totalPages: res.totalPages || 0 });
     } catch (error) {
@@ -2382,13 +2647,13 @@ const LPOList = () => {
   useEffect(() => {
     const handler = () => {
       loadData();
-      if (activeNavTab === 'list') fetchListPage();
+      if (activeNavTab === 'list') { fetchListPage(); fetchFilteredCounts(); }
       if (activeNavTab === 'approval') fetchApprovalQueue();
       if (activeNavTab === 'history') fetchHistory();
     };
     window.addEventListener('billbull:branch-changed', handler);
     return () => window.removeEventListener('billbull:branch-changed', handler);
-  }, [activeNavTab, fetchApprovalQueue, fetchHistory, fetchListPage]);
+  }, [activeNavTab, fetchApprovalQueue, fetchHistory, fetchListPage, fetchFilteredCounts]);
 
   // --- Handlers ---
 
@@ -2456,6 +2721,21 @@ const LPOList = () => {
   const openLpoPreview = (lpo) => {
     setPreviewLpoNumber(lpo.lpoNumber || lpo.id);
     setActiveNavTab('preview');
+  };
+
+  // Print HTML for emailing an LPO to its vendor: the same template, vendor lookup
+  // and payload as Print, so the PDF attachment matches the printed LPO.
+  const buildLpoEmailHtml = async (lpo) => {
+    const detailedLpo = await getLpoByNumber(lpo.lpoNumber);
+    const [templates, latestVendors] = await Promise.all([
+      getTemplatesByCategory('Local Purchase Order'),
+      getVendors().catch(() => vendors || [])
+    ]);
+    const template = resolvePurchasePrintTemplate('Local Purchase Order', templates);
+    if (!template) throw new Error('No Local Purchase Order print template found.');
+    const fullVendor = findVendorRecord(latestVendors, detailedLpo, detailedLpo?.vendorName);
+    const printData = buildLpoPrintData(detailedLpo, fullVendor, company);
+    return generatePrintHtmlAsync(template, printData, { companyProfile: company, billBullLogo });
   };
 
   const handlePrintLPO = async (lpo) => {
@@ -2557,27 +2837,51 @@ const LPOList = () => {
     }
   };
 
+  const loadSuggestions = async ({ clearDiscarded = false } = {}) => {
+    setRefreshingSuggestions(true);
+    try {
+      const data = await getLpoSuggestions();
+      setAutoSuggestions(Array.isArray(data) ? data : []);
+      if (clearDiscarded) setDiscardedSuggestionIds(new Set());
+    } catch (error) {
+      console.error('Failed to load LPO suggestions:', error);
+      toast.error('Could not load suggestions.');
+    } finally {
+      setRefreshingSuggestions(false);
+    }
+  };
+
+  const handleDiscardSuggestion = (suggestion) => {
+    setDiscardedSuggestionIds(prev => new Set(prev).add(suggestion.id));
+  };
+
+  // Opens a suggestion in the editor as a new, unsaved draft (no lpoNumber → saving creates it).
   const handleReviewAuto = (suggestion) => {
     const newLPO = {
-      lpoNumber: `AUTO-${Date.now()}`,
-      vendorName: suggestion.vendor,
-      createdFrom: "Auto Min/Max",
-      sourceType: "purple",
+      vendorName: suggestion.vendorId ? suggestion.vendor : '',
+      vendorCode: suggestion.vendorCode || '',
+      vendorId: suggestion.vendorId || '',
+      source: 'AUTO_MIN_MAX',
       date: new Date().toISOString().split('T')[0],
-      status: "DRAFT",
-      items: [
-        {
-          id: Date.now(),
-          code: '',
-          name: 'Suggested Item',
-          uom: 'Unit',
-          lastPrice: 0,
-          currentCost: 0,
-          qty: suggestion.items || 1,
-          unitPrice: 0,
-          disc: 0
-        }
-      ]
+      status: 'DRAFT',
+      warehouseId: suggestion.warehouseId || activeBranch?.defaultWarehouseId || null,
+      warehouseName: suggestion.warehouseName || '',
+      referenceDocument: suggestion.id,
+      items: (suggestion.lines || []).map(line => ({
+        id: `auto-${line.productId}-${Math.random().toString(36).slice(2)}`,
+        productId: line.productId,
+        itemCode: line.itemCode,
+        itemName: line.itemName,
+        uom: line.uom,
+        lastPrice: line.lastPrice || 0,
+        currentCost: line.currentCost || 0,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice || 0,
+        discountPercent: 0,
+        purchaseTax: line.purchaseTax ?? 0,
+        availableUnits: [line.uom],
+        remarks: '',
+      })),
     };
     setCurrentEditorData(newLPO);
     setIsViewOnly(false); // Creating new from auto, so allow edit
@@ -2586,8 +2890,10 @@ const LPOList = () => {
 
   const refreshLpos = async () => {
     try {
-      const counts = await getLpoStatusCounts().catch(() => ({}));
-      setLpoStatusCounts(counts || {});
+      getLpoSuggestions().then(d => setAutoSuggestions(Array.isArray(d) ? d : [])).catch(() => {});
+      const counts = await getLpoStatusCounts().catch(() => null);
+      if (counts) setAllTimeCounts(counts);
+      await fetchFilteredCounts();
       await fetchListPage();
       if (activeNavTab === 'approval') await fetchApprovalQueue();
       if (activeNavTab === 'history') await fetchHistory();
@@ -2596,7 +2902,9 @@ const LPOList = () => {
     }
   };
 
-  const handleSaveDraft = async (data) => {
+  // stayInEditor: Submit for Approval saves first and then moves to the
+  // preview itself, so it must not bounce through the list or refresh twice.
+  const handleSaveDraft = async (data, { stayInEditor = false } = {}) => {
     try {
       let response;
 
@@ -2607,6 +2915,8 @@ const LPOList = () => {
         // Create new LPO
         response = await createLpo(data);
       }
+
+      if (stayInEditor) return response;
 
       // Refresh the list
       await refreshLpos();
@@ -2624,20 +2934,29 @@ const LPOList = () => {
   const handleSubmitForApproval = async (data) => {
     try {
       // First save as draft
-      const savedLpo = await handleSaveDraft(data);
+      const savedLpo = await handleSaveDraft(data, { stayInEditor: true });
 
       if (!savedLpo?.id) {
         throw new Error('Failed to save LPO');
       }
 
-      // Then submit for approval using the numeric ID
-      await submitLpoForApproval(savedLpo.id);
+      // Then submit for approval using the numeric ID. If that fails the draft
+      // is already saved, so leave the editor (a retry there would create a
+      // second LPO) and show it in the list as before.
+      try {
+        await submitLpoForApproval(savedLpo.id);
+      } catch (submitError) {
+        await refreshLpos();
+        setActiveNavTab('list');
+        throw submitError;
+      }
+      toast.success(`${savedLpo.lpoNumber || 'LPO'} submitted for approval.`);
 
       // Refresh data
       await refreshLpos();
 
-      // Switch to approval queue
-      setActiveNavTab('approval');
+      // Show the submitted LPO in the read-only Transaction Preview
+      openLpoPreview(savedLpo);
 
     } catch (error) {
       console.error('Submit failed:', error);
@@ -2645,14 +2964,37 @@ const LPOList = () => {
     }
   };
 
-  const handleApprove = async (dbId) => {
-    await approveLpo(dbId);
-    await refreshLpos();
-  };
+  // Approve / Reject from the list or the Approval Queue open a confirmation dialog
+  // (with remarks — a reason is required to reject, since rejecting cancels the LPO).
+  const handleApprove = (row) => setApprovalDecision({ ...row, type: 'approve' });
+  const handleReject = (row) => setApprovalDecision({ ...row, type: 'reject' });
 
-  const handleReject = async (dbId) => {
-    await rejectLpo(dbId);
-    await refreshLpos();
+  const handleConfirmApprovalDecision = async (remarks) => {
+    const decision = approvalDecision;
+    if (!decision?.dbId) return false;
+    const isApprove = decision.type === 'approve';
+    try {
+      if (isApprove) {
+        await approveLpo(decision.dbId, remarks);
+      } else {
+        await rejectLpo(decision.dbId, remarks);
+      }
+      const moreSteps = isApprove && decision.approvalStepsTotal > 1
+        && (decision.approvalStepsApproved || 0) + 1 < decision.approvalStepsTotal;
+      toast.success(isApprove
+        ? (moreSteps ? `${decision.lpoNumber}: your step is approved — waiting for the next approver.` : `${decision.lpoNumber} approved.`)
+        : `${decision.lpoNumber} rejected.`);
+      setApprovalDecision(null);
+      await refreshLpos();
+      return true;
+    } catch (error) {
+      console.error(`${isApprove ? 'Approve' : 'Reject'} failed:`, error);
+      toast.error(error.response?.data?.message || error.response?.data?.error
+        || `Could not ${isApprove ? 'approve' : 'reject'} ${decision.lpoNumber}.`);
+      // A stale row (already decided by someone else) should not stay on screen.
+      if (error.response?.status === 409) await refreshLpos();
+      return false;
+    }
   };
 
   const handleProceedToInvoice = async (dbId) => {
@@ -2897,7 +3239,7 @@ const LPOList = () => {
               <div className="flex items-center gap-3">
                 <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2"><ShoppingCart className="text-[#F5C742]" size={28} /> Local Purchase Orders (LPO)</h1>
                 <span className="bg-blue-50 text-blue-700 text-xs px-2 py-0.5 rounded border border-blue-100 font-medium">
-                  {autoSuggestions.length} Auto-Generated
+                  {visibleSuggestions.length} Auto-Generated
                 </span>
               </div>
               <p className="text-sm text-slate-500">
@@ -2960,7 +3302,12 @@ const LPOList = () => {
                     }`}
                 >
                   <Icon className="h-4 w-4" />
-                  {tab.label} {tab.id === 'auto' && `(${autoSuggestions.length})`}
+                  {tab.label} {tab.id === 'auto' && `(${visibleSuggestions.length})`}
+                  {tab.id === 'approval' && Number(allTimeCounts.PENDING_APPROVAL || 0) > 0 && (
+                    <span className={`ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${isActive ? 'bg-slate-900 text-white' : 'bg-yellow-100 text-yellow-800 border border-yellow-200'}`}>
+                      {allTimeCounts.PENDING_APPROVAL}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -3107,8 +3454,11 @@ const LPOList = () => {
             )}
             {activeNavTab === 'auto' && (
               <AutoGeneratedView
-                suggestions={autoSuggestions}
+                suggestions={visibleSuggestions}
                 onReview={handleReviewAuto}
+                onRefresh={() => loadSuggestions({ clearDiscarded: true })}
+                onDiscard={handleDiscardSuggestion}
+                refreshing={refreshingSuggestions}
               />
             )}
             {activeNavTab === 'preview' && (
@@ -3127,6 +3477,16 @@ const LPOList = () => {
                 onPrint={(raw) => handlePrintLPO({ ...raw, lpoNumber: raw.lpoNumber || raw.id })}
                 onRecordAdvance={(raw) => handleOpenAdvancePaymentModal({ ...raw, dbId: raw.dbId ?? raw.id })}
                 onPrintVoucher={(receipt, raw) => handlePrintPaymentVoucher({ ...raw, dbId: raw.dbId ?? raw.id, lpoNumber: raw.lpoNumber })}
+                onSubmitForApproval={async (raw) => { await approvalWorkflowApi.submit(raw.dbId ?? raw.id); await refreshLpos(); }}
+                onApprove={async (raw, remarks) => { await approvalWorkflowApi.approve(raw.dbId ?? raw.id, remarks); await refreshLpos(); }}
+                onReject={async (raw, remarks) => { await approvalWorkflowApi.reject(raw.dbId ?? raw.id, remarks); await refreshLpos(); }}
+                onRevert={async (raw) => { await approvalWorkflowApi.revert(raw.dbId ?? raw.id); await refreshLpos(); }}
+                onReceiveGoods={(raw) => handleConvertToGrn(raw.dbId ?? raw.id, raw.lpoNumber)}
+                onCreateInvoice={(raw) => handleProceedToInvoice(raw.dbId ?? raw.id)}
+                lpoCompany={company}
+                buildEmailHtml={buildLpoEmailHtml}
+                onSendEmail={async (raw, payload) => { const res = await sendLpoEmail(raw.dbId ?? raw.id, payload); refreshLpos(); return res; }}
+                onMarkSent={async (raw) => { await markLpoSentToVendor(raw.dbId ?? raw.id); await refreshLpos(); }}
               />
             )}
             {activeNavTab === 'editor' && (
@@ -3141,6 +3501,11 @@ const LPOList = () => {
                 onDownload={handleDownloadLPO}
                 onExportExcel={handleExportLpoExcel}
                 onRevert={handleRevertLPO}
+                onApprovalDone={async (lpo) => {
+                  // Stay on this LPO and show its updated approval chain instead of reloading the page.
+                  await refreshLpos();
+                  await handleViewLPO({ lpoNumber: lpo.lpoNumber || lpo.id });
+                }}
                 isReadOnly={isViewOnly}
                 followUpNotes={isViewOnly ? followUpNotes : undefined}
               />
@@ -3151,6 +3516,8 @@ const LPOList = () => {
                   queue={approvalQueue}
                   onApprove={handleApprove}
                   onReject={handleReject}
+                  onView={openLpoPreview}
+                  currencyLabel={currencyLabel}
                 />
                 <PaginationFooter
                   page={approvalPage}
@@ -3163,7 +3530,13 @@ const LPOList = () => {
             )}
             {activeNavTab === 'history' && (
               <>
-                <HistoryView lpos={historyData.content} />
+                <HistoryView
+                  lpos={historyData.content}
+                  onView={openLpoPreview}
+                  onPrint={handlePrintLPO}
+                  onDownload={handleDownloadLPO}
+                  currencyLabel={currencyLabel}
+                />
                 <PaginationFooter
                   page={historyPage}
                   size={LIST_PAGE_SIZE}
@@ -3374,6 +3747,14 @@ const LPOList = () => {
         )}
         </div>
       </main>
+
+      {/* --- APPROVE / REJECT LPO DIALOG --- */}
+      <ApprovalDecisionModal
+        key={approvalDecision ? `${approvalDecision.type}-${approvalDecision.dbId}` : "none"}
+        decision={approvalDecision}
+        onClose={() => setApprovalDecision(null)}
+        onConfirm={handleConfirmApprovalDecision}
+      />
 
       {/* --- RENDER CONFIRMATION MODAL --- */}
       <ConfirmationModal

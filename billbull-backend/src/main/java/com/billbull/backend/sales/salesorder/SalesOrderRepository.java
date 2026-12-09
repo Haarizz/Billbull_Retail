@@ -95,10 +95,10 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
 
   List<SalesOrder> findByOrderDateBetween(java.time.LocalDate from, java.time.LocalDate to);
 
-  @Query("SELECT COALESCE(SUM(o.orderTotal), 0) FROM SalesOrder o WHERE o.orderDate = :date AND o.status <> com.billbull.backend.sales.salesorder.SalesOrderStatus.DRAFT")
+  @Query("SELECT COALESCE(SUM(o.orderTotal), 0) FROM SalesOrder o WHERE o.orderDate = :date AND o.status NOT IN (com.billbull.backend.sales.salesorder.SalesOrderStatus.DRAFT, com.billbull.backend.sales.salesorder.SalesOrderStatus.CANCELLED)")
   Double sumOrderTotalForDate(@Param("date") java.time.LocalDate date);
 
-  @Query("SELECT COALESCE(SUM(o.orderTotal), 0) FROM SalesOrder o WHERE o.orderDate BETWEEN :from AND :to AND o.status <> com.billbull.backend.sales.salesorder.SalesOrderStatus.DRAFT")
+  @Query("SELECT COALESCE(SUM(o.orderTotal), 0) FROM SalesOrder o WHERE o.orderDate BETWEEN :from AND :to AND o.status NOT IN (com.billbull.backend.sales.salesorder.SalesOrderStatus.DRAFT, com.billbull.backend.sales.salesorder.SalesOrderStatus.CANCELLED)")
   Double sumOrderTotalBetween(@Param("from") java.time.LocalDate from, @Param("to") java.time.LocalDate to);
 
   @Query("SELECT COUNT(o) FROM SalesOrder o WHERE o.orderDate BETWEEN :from AND :to")

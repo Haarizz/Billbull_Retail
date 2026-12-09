@@ -93,6 +93,15 @@ public class StatementService {
     private com.billbull.backend.sales.returns.credit.SalesReturnCreditApplicationRepository
             returnCreditApplicationRepository;
 
+    /** Goods Return Vouchers settled as vendor debit notes. Optional so unit tests can omit it. */
+    @Autowired(required = false)
+    private com.billbull.backend.purchase.returns.PurchaseReturnRepository purchaseReturnRepository;
+
+    private static final String DEBIT_NOTE_TYPE = "DEBIT_NOTE";
+    private static final List<com.billbull.backend.purchase.returns.PurchaseReturnStatus> POSTED_GRV = List.of(
+            com.billbull.backend.purchase.returns.PurchaseReturnStatus.POSTED,
+            com.billbull.backend.purchase.returns.PurchaseReturnStatus.APPROVED);
+
     public StatementResponse getCustomerStatement(String customerCode, LocalDate startDate, LocalDate endDate) {
         StatementResponse resp = new StatementResponse();
         resp.setAccountCode(customerCode);
@@ -540,8 +549,15 @@ public class StatementService {
                 .map(v -> v.getOpeningBalance() != null ? v.getOpeningBalance() : BigDecimal.ZERO)
                 .orElse(BigDecimal.ZERO);
 
-        // AP formula: Balance = VendorOpeningBalance + Credits (Invoices) - Debits (Payments)
-        BigDecimal openingBalance = vendorOpeningBal.add(invBefore).subtract(payBefore);
+        // Posted GRV debit notes dated before the period reduce the opening payable.
+        BigDecimal debitNotesBefore = purchaseReturnRepository != null
+                ? purchaseReturnRepository.sumDebitNotesForVendorBefore(vendorName, startDate, POSTED_GRV)
+                : BigDecimal.ZERO;
+        if (debitNotesBefore == null)
+            debitNotesBefore = BigDecimal.ZERO;
+
+        // AP formula: Balance = VendorOpeningBalance + Credits (Invoices) - Debits (Payments, Debit Notes)
+        BigDecimal openingBalance = vendorOpeningBal.add(invBefore).subtract(payBefore).subtract(debitNotesBefore);
         resp.setOpeningBalance(openingBalance);
 
         // 2. Fetch Entries
@@ -557,6 +573,7 @@ public class StatementService {
         }
         combined.addAll(invoices);
         combined.addAll(payments);
+        combined.addAll(buildVendorDebitNoteEntries(vendorName, startDate, endDate));
 
         // 3. Enrich FIRST so sortPriority is set before we sort.
         enrichVendorEntries(combined);
@@ -599,6 +616,32 @@ public class StatementService {
         resp.setClosingBalance(runningBalance);
 
         return resp;
+    }
+
+    /**
+     * Goods Return Vouchers settled as debit notes: a debit on the vendor's account (we are owed
+     * the value of the goods sent back). GRVs released against an uninvoiced GRN never reached
+     * the payable, so they are not statement rows.
+     */
+    private List<StatementEntryDTO> buildVendorDebitNoteEntries(String vendorName, LocalDate startDate,
+            LocalDate endDate) {
+        if (purchaseReturnRepository == null) return List.of();
+        List<StatementEntryDTO> out = new ArrayList<>();
+        for (com.billbull.backend.purchase.returns.PurchaseReturn r : purchaseReturnRepository
+                .findDebitNotesForVendor(vendorName, startDate, endDate, POSTED_GRV)) {
+            StatementEntryDTO e = new StatementEntryDTO();
+            e.setTransactionDate(r.getReturnDate());
+            e.setTransactionDateTime(r.getPostedAt());
+            e.setDocumentNo(r.getGrvNumber());
+            e.setType(DEBIT_NOTE_TYPE);
+            e.setDebit(r.getGrandTotal() != null ? r.getGrandTotal() : BigDecimal.ZERO);
+            e.setCredit(BigDecimal.ZERO);
+            e.setStatus(r.getStatus() != null ? r.getStatus().name() : null);
+            e.setDescription("Goods Return (Debit Note)");
+            e.setReference(firstNonBlank(r.getLinkedInvoiceNumber(), r.getSourceNumber(), r.getVendorReference(), "-"));
+            out.add(e);
+        }
+        return out;
     }
 
     // QA-018: Vendor SoA — analogous to enrichCustomerEntries.
@@ -655,6 +698,9 @@ public class StatementService {
                 } else {
                     entry.setReference("-");
                 }
+            } else if (DEBIT_NOTE_TYPE.equals(type)) {
+                // Goods Return Voucher settled as a debit note — built with its description/reference.
+                entry.setSortPriority(PRI_RETURN_CREDIT);
             } else if (type.contains("PAYMENT")) {
                 PaymentVoucher pv = voucherMap.get(entry.getDocumentNo());
                 entry.setDescription("Payment Voucher"

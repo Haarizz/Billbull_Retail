@@ -231,6 +231,37 @@ public class PosSettings extends BaseEntity {
     @Transient
     private String businessDayScheduleLockReason;
 
+    /** How the till shows an item's cost (V163): HIDDEN (null), NORMAL or COST_CODE.
+     *  Null on purpose: absent from a partial POST means "leave it alone". */
+    @Column(name = "cost_display_mode", length = 20)
+    private String costDisplayMode;
+
+    /** The tenant's cost cipher from Sales Settings, stamped on read so the till (and its
+     *  offline copy of these settings) can write costs in code. Never persisted here. */
+    @Transient
+    private String costCodeKey;
+
+    public String getCostDisplayMode() { return costDisplayMode; }
+    public void setCostDisplayMode(String costDisplayMode) { this.costDisplayMode = costDisplayMode; }
+    public String getCostCodeKey() { return costCodeKey; }
+    public void setCostCodeKey(String costCodeKey) { this.costCodeKey = costCodeKey; }
+
+    /** Cost code prefix / suffix / decimal mark from Sales Settings (V164), stamped on read like
+     *  {@link #costCodeKey}. Never persisted here; null when unset. */
+    @Transient
+    private String costCodePrefix;
+    @Transient
+    private String costCodeSuffix;
+    @Transient
+    private String costCodeDecimalMark;
+
+    public String getCostCodePrefix() { return costCodePrefix; }
+    public void setCostCodePrefix(String costCodePrefix) { this.costCodePrefix = costCodePrefix; }
+    public String getCostCodeSuffix() { return costCodeSuffix; }
+    public void setCostCodeSuffix(String costCodeSuffix) { this.costCodeSuffix = costCodeSuffix; }
+    public String getCostCodeDecimalMark() { return costCodeDecimalMark; }
+    public void setCostCodeDecimalMark(String costCodeDecimalMark) { this.costCodeDecimalMark = costCodeDecimalMark; }
+
     /** Stage 3B.2B rollout switch (per-branch): OFF by default on every install and
      *  every existing branch. When (eventually) enabled, {@code openSession()}'s
      *  login/session-opening gate would become authoritative via

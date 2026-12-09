@@ -210,7 +210,18 @@ public class SalesReturnService {
                         org.springframework.http.HttpStatus.BAD_REQUEST,
                         "Approved returns cannot be modified. Create a reversal instead.");
             }
+            // A reversed return was posted and then unwound; it is the record of both and stays
+            // exactly as it was. Re-saving it as a draft would let it be approved a second time.
+            if (existingReturn.getStatus() == SalesReturnStatus.REVERSED) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT,
+                        "Reversed returns cannot be modified. Create a new return instead.");
+            }
         }
+
+        // Who approved, authorized, cancelled or reversed a return is the server's record, never
+        // the request body's: carry the stored values forward (a new return starts with none).
+        salesReturn.copyWorkflowStampsFrom(existingReturn);
 
         // Branch guard + stamp/lock (PDF §3.4).
         if (existingReturn != null) {
@@ -342,6 +353,12 @@ public class SalesReturnService {
                             + " approve it through PUT /api/sales/returns/{id}/status?status=APPROVED,"
                             + " which is the only path that moves stock, posts to the ledger and"
                             + " settles the refund.");
+        }
+        if (requested == SalesReturnStatus.REVERSED) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "A sales return cannot be saved as REVERSED. Reverse an approved return through"
+                            + " POST /api/sales/returns/{id}/reverse.");
         }
     }
 
@@ -568,6 +585,12 @@ public class SalesReturnService {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.BAD_REQUEST, "Approved returns cannot be deleted.");
         }
+        // Its contra journals and stock movements point back at it; deleting the row would leave
+        // the books with a reversal of nothing.
+        if (existing.getStatus() == SalesReturnStatus.REVERSED) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "Reversed returns cannot be deleted.");
+        }
         salesReturnRepository.deleteById(id);
     }
 
@@ -639,6 +662,95 @@ public class SalesReturnService {
     @Transactional
     public SalesReturn updateStatus(Long id, SalesReturnStatus status,
                                     String supervisorUsername, String supervisorPassword) {
+        return updateStatus(id, status, supervisorUsername, supervisorPassword, null);
+    }
+
+    /**
+     * Abandons a draft. Nothing was ever posted, so nothing is unwound; the reason is kept on the
+     * return (and survives a reopen) so the history says why it was dropped.
+     */
+    @Transactional
+    public SalesReturn cancel(Long id, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("A reason is required to cancel a sales return.");
+        }
+        SalesReturn saved = updateStatus(id, SalesReturnStatus.CANCELLED, null, null, reason);
+        auditLogService.logDomainEvent("SALES_RETURN", saved.getReturnNumber(), "RETURN_CANCELLED",
+                "Return " + saved.getReturnNumber() + " cancelled. Reason: " + saved.getCancellationReason());
+        return saved;
+    }
+
+    /** Brings a cancelled draft back to DRAFT so it can be corrected and approved. */
+    @Transactional
+    public SalesReturn reopen(Long id) {
+        SalesReturn current = getReturnById(id);
+        if (current.getStatus() != SalesReturnStatus.CANCELLED) {
+            throw new IllegalStateException("Only a cancelled return can be reopened; "
+                    + current.getReturnNumber() + " is " + current.getStatus() + ".");
+        }
+        SalesReturn saved = updateStatus(id, SalesReturnStatus.DRAFT, null, null, null);
+        auditLogService.logDomainEvent("SALES_RETURN", saved.getReturnNumber(), "RETURN_REOPENED",
+                "Cancelled return " + saved.getReturnNumber() + " reopened as a draft.");
+        return saved;
+    }
+
+    /**
+     * The transitions {@link #updateStatus} accepts. APPROVED is handled before this (it is
+     * immutable). REVERSED is never a status change — it is the reversal service's unwinding.
+     * Only a draft can be approved or cancelled: a cancelled draft must be reopened first, and
+     * a reversed return can never be approved again (that would post it twice).
+     */
+    static void assertStatusTransitionAllowed(SalesReturn salesReturn, SalesReturnStatus target) {
+        SalesReturnStatus current = salesReturn.getStatus() != null ? salesReturn.getStatus() : SalesReturnStatus.DRAFT;
+        String no = salesReturn.getReturnNumber();
+        if (target == SalesReturnStatus.REVERSED) {
+            throw new IllegalStateException("Return " + no + " cannot be marked REVERSED directly."
+                    + " Use Reverse, which unwinds the stock, ledger and refund.");
+        }
+        if (current == SalesReturnStatus.REVERSED) {
+            throw new IllegalStateException("Return " + no + " has been reversed and cannot change status.");
+        }
+        if ((target == SalesReturnStatus.APPROVED || target == SalesReturnStatus.CANCELLED)
+                && current != SalesReturnStatus.DRAFT) {
+            throw new IllegalStateException("Only a draft return can be "
+                    + (target == SalesReturnStatus.APPROVED ? "approved" : "cancelled")
+                    + "; " + no + " is " + current + "."
+                    + (current == SalesReturnStatus.CANCELLED ? " Reopen it first." : ""));
+        }
+    }
+
+    /**
+     * Stamps who moved the return to {@code target}. Approval stamps the approver (and clears a
+     * stale approval note); cancellation stamps the canceller and reason. Reopening keeps the
+     * cancellation so the history shows the draft was once abandoned.
+     */
+    static void stampTransition(SalesReturn salesReturn, SalesReturnStatus target, String username, String remarks) {
+        String note = remarks == null || remarks.isBlank() ? null : remarks.trim();
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        if (target == SalesReturnStatus.APPROVED) {
+            salesReturn.setApprovedBy(username);
+            salesReturn.setApprovedAt(now);
+            salesReturn.setApprovalRemarks(note);
+        } else if (target == SalesReturnStatus.CANCELLED) {
+            salesReturn.setCancelledBy(username);
+            salesReturn.setCancelledAt(now);
+            salesReturn.setCancellationReason(note);
+        }
+    }
+
+    private static String currentUsername() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null ? auth.getName() : "System";
+    }
+
+    /**
+     * {@link #updateStatus(Long, SalesReturnStatus, String, String)} with a remark: the approval
+     * note when approving, the reason when cancelling.
+     */
+    @Transactional
+    public SalesReturn updateStatus(Long id, SalesReturnStatus status,
+                                    String supervisorUsername, String supervisorPassword,
+                                    String remarks) {
         // Take the row lock BEFORE reading status. This is what makes confirmation idempotent:
         // a double-clicked or retried approval blocks here, then sees APPROVED and is rejected,
         // so stock, journals and the cash payout each happen exactly once.
@@ -652,6 +764,7 @@ public class SalesReturnService {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.BAD_REQUEST, "Approved returns cannot be modified.");
         }
+        assertStatusTransitionAllowed(salesReturn, status);
 
         // Kept in scope for the approval audit entry below, which records why sign-off was (or
         // was not) required alongside who gave it.
@@ -690,6 +803,7 @@ public class SalesReturnService {
             lockedInvoice = assertReturnableQuantitiesStillAvailable(salesReturn);
         }
 
+        stampTransition(salesReturn, status, currentUsername(), remarks);
         salesReturn.setStatus(status);
         SalesReturn saved = salesReturnRepository.save(salesReturn);
 

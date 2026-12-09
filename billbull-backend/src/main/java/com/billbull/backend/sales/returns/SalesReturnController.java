@@ -110,13 +110,36 @@ public class SalesReturnController {
         modulePermissionService.requireCanEdit(MODULE);
         return salesReturnService.updateStatus(id, status,
                 request != null ? request.supervisorUsername : null,
-                request != null ? request.supervisorPassword : null);
+                request != null ? request.supervisorPassword : null,
+                request != null ? request.remarks : null);
     }
 
-    /** Optional body for {@link #updateStatus}: supervisor credentials for a gated approval. */
+    /**
+     * Optional body for {@link #updateStatus}: supervisor credentials for a gated approval, and
+     * an optional note (the approval remark, or the reason when cancelling).
+     */
     public static class StatusChangeRequest {
         public String supervisorUsername;
         public String supervisorPassword;
+        public String remarks;
+    }
+
+    /** Abandons a draft return. A reason is required (400 without one); only a draft (409 otherwise). */
+    @PostMapping("/{id}/cancel")
+    public SalesReturn cancelReturn(@PathVariable Long id, @RequestBody(required = false) RemarksRequest request) {
+        modulePermissionService.requireCanEdit(MODULE);
+        return salesReturnService.cancel(id, request != null ? request.remarks : null);
+    }
+
+    /** Reopens a cancelled return as a draft (409 for any other status). */
+    @PostMapping("/{id}/reopen")
+    public SalesReturn reopenReturn(@PathVariable Long id) {
+        modulePermissionService.requireCanEdit(MODULE);
+        return salesReturnService.reopen(id);
+    }
+
+    public static class RemarksRequest {
+        public String remarks;
     }
 
     /**

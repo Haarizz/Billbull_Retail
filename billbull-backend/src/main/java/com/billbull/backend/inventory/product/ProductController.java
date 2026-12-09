@@ -38,12 +38,14 @@ public class ProductController {
     private final LegacyTaxAuditService legacyTaxAuditService;
     /** Strips purchase/landing cost from reads that are open to callers with no costing screen. */
     private final ProductCostMasking costMasking;
+    private final ProductOpeningStockService openingStockService;
 
     public ProductController(ProductService service, ObjectMapper objectMapper, AuditLogService auditLogService,
             ProductExportService exportService, ProductImportService importService,
             ModulePermissionService modulePermissionService, LegacyTaxAuditService legacyTaxAuditService,
-            ProductCostMasking costMasking) {
+            ProductCostMasking costMasking, ProductOpeningStockService openingStockService) {
         this.costMasking = costMasking;
+        this.openingStockService = openingStockService;
         this.service = service;
         this.objectMapper = objectMapper;
         this.auditLogService = auditLogService;
@@ -144,6 +146,12 @@ public class ProductController {
             }
         }
         ProductAggregateRequest request = objectMapper.readValue(data, ProductAggregateRequest.class);
+        if (request.getOpeningStock() != null && request.getOpeningStock().hasQuantity()) {
+            // Opening stock puts quantity into a warehouse, so it needs the permission that
+            // approves a Stock Take (which is how stock is otherwise counted in).
+            modulePermissionService.requireCanApprove("inventory.stock");
+            return ResponseEntity.ok(openingStockService.createWithOpeningStock(request, file));
+        }
         return ResponseEntity.ok(service.create(request, file));
     }
 

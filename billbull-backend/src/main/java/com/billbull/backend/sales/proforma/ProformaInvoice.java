@@ -112,6 +112,25 @@ public class ProformaInvoice  implements com.billbull.backend.common.ownership.O
     private LocalDateTime createdAt;
     private LocalDateTime issuedAt;
 
+    // ---- Workflow stamps (V174): server-owned, never taken from a request ----
+    @Column(name = "issued_by", length = 150)
+    private String issuedBy;
+    @Column(name = "cancelled_by", length = 150)
+    private String cancelledBy;
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+    @Column(name = "cancellation_reason", length = 1000)
+    private String cancellationReason;
+
+    public String getIssuedBy() { return issuedBy; }
+    public void setIssuedBy(String issuedBy) { this.issuedBy = issuedBy; }
+    public String getCancelledBy() { return cancelledBy; }
+    public void setCancelledBy(String cancelledBy) { this.cancelledBy = cancelledBy; }
+    public LocalDateTime getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(LocalDateTime cancelledAt) { this.cancelledAt = cancelledAt; }
+    public String getCancellationReason() { return cancellationReason; }
+    public void setCancellationReason(String cancellationReason) { this.cancellationReason = cancellationReason; }
+
     @OneToMany(
     	    mappedBy = "proforma",
     	    cascade = CascadeType.ALL,

@@ -136,6 +136,34 @@ public class SalesSettings {
             columnDefinition = "numeric(10,2) default 0.01")
     private BigDecimal pricingRoundTo = new BigDecimal("0.01");
 
+    /**
+     * How cost is shown on the Sales module's selling screens (V163). NORMAL (default) shows the
+     * amount; COST_CODE writes it with {@link #costCodeKey}. HIDDEN is not offered here.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "cost_display_mode", nullable = false, length = 20,
+            columnDefinition = "varchar(20) default 'NORMAL'")
+    private CostDisplayMode costDisplayMode = CostDisplayMode.NORMAL;
+
+    /**
+     * The tenant's cost cipher: ten distinct letters for the digits 1..9,0 (e.g. NEWBODHURQ).
+     * Shared by the Sales module and every branch's POS. Validated on save when COST_CODE is on.
+     */
+    @Column(name = "cost_code_key", length = 10)
+    private String costCodeKey;
+
+    /** Constant letters written before every cost code (V164), e.g. Z: 12 → ZNE. Null = none. */
+    @Column(name = "cost_code_prefix", length = 3)
+    private String costCodePrefix;
+
+    /** Constant letters written after every cost code (V164), e.g. A: 12 → NEA. Null = none. */
+    @Column(name = "cost_code_suffix", length = 3)
+    private String costCodeSuffix;
+
+    /** A letter outside the key written instead of "." (V164), e.g. X: 12.50 → NEXOQ. Null = ".". */
+    @Column(name = "cost_code_decimal_mark", length = 1)
+    private String costCodeDecimalMark;
+
     @Transient
     private List<SalesDocumentNumberSetting> documentNumbering = new ArrayList<>();
 
@@ -269,5 +297,47 @@ public class SalesSettings {
 
     public void setPricingRoundTo(BigDecimal pricingRoundTo) {
         this.pricingRoundTo = pricingRoundTo != null ? pricingRoundTo : new BigDecimal("0.01");
+    }
+
+    public CostDisplayMode getCostDisplayMode() {
+        return costDisplayMode;
+    }
+
+    public void setCostDisplayMode(CostDisplayMode costDisplayMode) {
+        // HIDDEN is a POS-only choice; the Sales module shows either the amount or the code.
+        this.costDisplayMode = costDisplayMode == CostDisplayMode.COST_CODE
+                ? CostDisplayMode.COST_CODE : CostDisplayMode.NORMAL;
+    }
+
+    public String getCostCodeKey() {
+        return costCodeKey;
+    }
+
+    public void setCostCodeKey(String costCodeKey) {
+        this.costCodeKey = CostDisplayMode.normaliseKey(costCodeKey);
+    }
+
+    public String getCostCodePrefix() {
+        return costCodePrefix;
+    }
+
+    public void setCostCodePrefix(String costCodePrefix) {
+        this.costCodePrefix = CostDisplayMode.normaliseKey(costCodePrefix);
+    }
+
+    public String getCostCodeSuffix() {
+        return costCodeSuffix;
+    }
+
+    public void setCostCodeSuffix(String costCodeSuffix) {
+        this.costCodeSuffix = CostDisplayMode.normaliseKey(costCodeSuffix);
+    }
+
+    public String getCostCodeDecimalMark() {
+        return costCodeDecimalMark;
+    }
+
+    public void setCostCodeDecimalMark(String costCodeDecimalMark) {
+        this.costCodeDecimalMark = CostDisplayMode.normaliseKey(costCodeDecimalMark);
     }
 }

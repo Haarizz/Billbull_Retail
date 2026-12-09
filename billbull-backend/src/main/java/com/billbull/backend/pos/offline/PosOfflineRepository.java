@@ -43,7 +43,7 @@ public class PosOfflineRepository {
                               String payloadSha256, String payload, String signature, Long branchId,
                               String terminalId, Long sessionId, long totalMinor, Instant capturedAtDevice,
                               Instant receivedAt, String state, String reasonCode, String reasonDetail,
-                              Long invoiceId, String invoiceNumber, int postAttempts) {}
+                              Long invoiceId, String invoiceNumber, int postAttempts, String receivedBy) {}
 
     // ------------------------------------------------------------------ terminal keys
 
@@ -164,7 +164,7 @@ public class PosOfflineRepository {
 
     private static final String SALE_COLUMNS = "id, lease_id, key_id, local_seq, checkout_key, payload_sha256, payload, "
             + "signature, branch_id, terminal_id, session_id, total_minor, captured_at_device, received_at, state, "
-            + "reason_code, reason_detail, invoice_id, invoice_number, post_attempts";
+            + "reason_code, reason_detail, invoice_id, invoice_number, post_attempts, received_by";
 
     private static final RowMapper<OfflineSale> SALE_MAPPER = (rs, n) -> new OfflineSale(
             rs.getObject("id", UUID.class), rs.getObject("lease_id", UUID.class), rs.getObject("key_id", UUID.class),
@@ -173,7 +173,7 @@ public class PosOfflineRepository {
             rs.getLong("session_id"), rs.getLong("total_minor"), instant(rs, "captured_at_device"),
             instant(rs, "received_at"), rs.getString("state"), rs.getString("reason_code"),
             rs.getString("reason_detail"), nullableLong(rs, "invoice_id"), rs.getString("invoice_number"),
-            rs.getInt("post_attempts"));
+            rs.getInt("post_attempts"), rs.getString("received_by"));
 
     public Optional<OfflineSale> findSale(UUID id) {
         return one(jdbc.query("SELECT " + SALE_COLUMNS + " FROM pos_offline_sales WHERE id = ?", SALE_MAPPER, id));
@@ -230,6 +230,29 @@ public class PosOfflineRepository {
         jdbc.update("UPDATE pos_offline_sales SET state = ?, reason_code = ?, reason_detail = ?, "
                         + "post_attempts = post_attempts + ?, updated_at = now() WHERE id = ?",
                 state, reasonCode, truncate(reasonDetail), countAttempt ? 1 : 0, id);
+    }
+
+    /** Supervisor approval of a stored record for posting: back to RECEIVED so the post step takes it. */
+    public int markApproved(UUID id, String by, String note) {
+        return jdbc.update("UPDATE pos_offline_sales SET state = 'RECEIVED', reason_code = 'SUPERVISOR_APPROVED', "
+                + "approved_by = ?, approved_at = now(), approval_note = ?, updated_at = now() "
+                + "WHERE id = ? AND state IN ('HELD','BLOCKED','RECEIVED')", by, note, id);
+    }
+
+    /** Closes a held or blocked record without posting it. The reason it was held is kept. */
+    public int markResolved(UUID id, String by, String note) {
+        return jdbc.update("UPDATE pos_offline_sales SET state = 'RESOLVED', resolved_by = ?, resolved_at = now(), "
+                + "resolution_note = ?, updated_at = now() WHERE id = ? AND state IN ('HELD','BLOCKED')", by, note, id);
+    }
+
+    /** Products the till can sell, by id: what a store hub's stock count covers. */
+    public java.util.Map<Long, String> findPosProductCodes() {
+        java.util.Map<Long, String> codes = new java.util.LinkedHashMap<>();
+        jdbc.query("SELECT id, code FROM products WHERE is_active AND available_in_pos AND code IS NOT NULL ORDER BY id",
+                rs -> {
+                    codes.put(rs.getLong(1), rs.getString(2));
+                });
+        return codes;
     }
 
     // ------------------------------------------------------------------ helpers

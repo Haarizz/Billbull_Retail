@@ -31,6 +31,7 @@ class PurchaseDocumentNumberingServiceTest {
     @Mock private GrnRepository grnRepository;
     @Mock private PurchaseInvoiceRepository purchaseInvoiceRepository;
     @Mock private PaymentVoucherRepository paymentVoucherRepository;
+    @Mock private com.billbull.backend.purchase.returns.PurchaseReturnRepository purchaseReturnRepository;
 
     private PurchaseDocumentNumberingService service;
 
@@ -41,7 +42,8 @@ class PurchaseDocumentNumberingServiceTest {
                 lpoRepository,
                 grnRepository,
                 purchaseInvoiceRepository,
-                paymentVoucherRepository);
+                paymentVoucherRepository,
+                purchaseReturnRepository);
     }
 
     @Test

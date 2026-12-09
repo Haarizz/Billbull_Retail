@@ -35,8 +35,14 @@ export const submitGrnForQc = async (id) => {
   return api.post(`/api/grns/${id}/submit-qc`);
 };
 
-export const approveGrnQc = async (id) => {
-  return api.post(`/api/grns/${id}/approve-qc`);
+// QC approval (QC_PENDING -> QC_COMPLETED); remarks are optional.
+export const approveGrnQc = async (id, remarks = "") => {
+  return api.post(`/api/grns/${id}/approve-qc`, { remarks });
+};
+
+// QC rejection sends the GRN back to DRAFT for correction; a reason is required.
+export const rejectGrnQc = async (id, remarks) => {
+  return api.post(`/api/grns/${id}/reject-qc`, { remarks });
 };
 
 // Where each line would be put away under the warehouse's location control. Read-only.

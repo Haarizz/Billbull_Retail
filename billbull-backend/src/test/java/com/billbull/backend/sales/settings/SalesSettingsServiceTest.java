@@ -195,4 +195,102 @@ class SalesSettingsServiceTest {
         // so these are written as false — replace-equivalent, which is the documented contract.
         assertFalse(saved.isMonthlyTargetRequired());
     }
+
+    // ── cost display (V163) ─────────────────────────────────────────────────
+
+    @Test
+    void costCodeModeSavesWithAValidKeyAndKeepsOtherFields() throws Exception {
+        when(repo.findById(1L)).thenReturn(Optional.of(storedRow()));
+
+        SalesSettings saved = save("{\"costDisplayMode\":\"COST_CODE\",\"costCodeKey\":\"newbodhurq\"}");
+
+        assertEquals(CostDisplayMode.COST_CODE, saved.getCostDisplayMode());
+        assertEquals("NEWBODHURQ", saved.getCostCodeKey());
+        assertTrue(saved.isSalespersonRequiredAtPos());
+    }
+
+    @Test
+    void costCodeModeWithoutAKeyIsRefused() {
+        when(repo.findById(1L)).thenReturn(Optional.of(storedRow()));
+
+        org.springframework.web.server.ResponseStatusException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.saveSettings(objectMapper.readTree("{\"costDisplayMode\":\"COST_CODE\"}")));
+        assertTrue(ex.getReason().contains("10-letter"));
+        org.mockito.Mockito.verify(repo, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void anInvalidKeyIsRefusedEvenInNormalMode() {
+        when(repo.findById(1L)).thenReturn(Optional.of(storedRow()));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.saveSettings(objectMapper.readTree("{\"costCodeKey\":\"NEWBODHURN\"}")));
+    }
+
+    @Test
+    void normalModeWithoutAKeyIsFineAndOmittingTheFieldsKeepsThem() throws Exception {
+        SalesSettings stored = storedRow();
+        stored.setCostDisplayMode(CostDisplayMode.COST_CODE);
+        stored.setCostCodeKey("NEWBODHURQ");
+        when(repo.findById(1L)).thenReturn(Optional.of(stored));
+
+        SalesSettings saved = save("{\"zeroPricePolicy\":\"WARN\"}");
+
+        assertEquals(CostDisplayMode.COST_CODE, saved.getCostDisplayMode());
+        assertEquals("NEWBODHURQ", saved.getCostCodeKey());
+        assertEquals("NEWBODHURQ", service.getCostCodeKey());
+    }
+
+    // ── cost code prefix / suffix / decimal mark (V164) ─────────────────────
+
+    @Test
+    void prefixSuffixAndDecimalMarkSaveUpperCasedAndReachThePosFormat() throws Exception {
+        when(repo.findById(1L)).thenReturn(Optional.of(storedRow()));
+
+        SalesSettings saved = save("{\"costDisplayMode\":\"COST_CODE\",\"costCodeKey\":\"NEWBODHURQ\","
+                + "\"costCodePrefix\":\"z\",\"costCodeSuffix\":\"a\",\"costCodeDecimalMark\":\"x\"}");
+
+        assertEquals("Z", saved.getCostCodePrefix());
+        assertEquals("A", saved.getCostCodeSuffix());
+        assertEquals("X", saved.getCostCodeDecimalMark());
+        assertEquals(new SalesSettingsService.CostCodeFormat("NEWBODHURQ", "Z", "A", "X"), service.getCostCodeFormat());
+    }
+
+    @Test
+    void aDecimalMarkThatIsADigitLetterIsRefused() {
+        when(repo.findById(1L)).thenReturn(Optional.of(storedRow()));
+
+        org.springframework.web.server.ResponseStatusException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.saveSettings(objectMapper.readTree(
+                        "{\"costCodeKey\":\"NEWBODHURQ\",\"costCodeDecimalMark\":\"D\"}")));
+        assertTrue(ex.getReason().contains("'D'"));
+        org.mockito.Mockito.verify(repo, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void aPrefixWithoutAKeyIsRefused() {
+        when(repo.findById(1L)).thenReturn(Optional.of(storedRow()));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> service.saveSettings(objectMapper.readTree("{\"costCodePrefix\":\"Z\"}")));
+    }
+
+    @Test
+    void blankAffixesClearToNull() throws Exception {
+        SalesSettings stored = storedRow();
+        stored.setCostCodeKey("NEWBODHURQ");
+        stored.setCostCodePrefix("Z");
+        stored.setCostCodeDecimalMark("X");
+        when(repo.findById(1L)).thenReturn(Optional.of(stored));
+
+        SalesSettings saved = save("{\"costCodePrefix\":\" \",\"costCodeDecimalMark\":null}");
+
+        assertEquals(null, saved.getCostCodePrefix());
+        assertEquals(null, saved.getCostCodeDecimalMark());
+        assertEquals("NEWBODHURQ", saved.getCostCodeKey());
+    }
 }

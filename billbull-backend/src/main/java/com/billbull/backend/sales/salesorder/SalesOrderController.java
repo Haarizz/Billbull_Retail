@@ -207,10 +207,48 @@ public class SalesOrderController {
         return service.getReceiptVouchersForOrder(id);
     }
 
+    /**
+     * Legacy status change, kept for the POS till (which cancels through it). It used to set any
+     * status on any order, with no branch check and no transition rule; it now accepts only the
+     * two user decisions and routes them through the guarded workflow. Every other status is set
+     * by the system (payments, delivery notes, invoices).
+     */
     @PutMapping("/{id}/status")
-    public void updateStatus(@PathVariable Long id, @RequestParam String status) {
+    public SalesOrder updateStatus(@PathVariable Long id, @RequestParam String status,
+                                   @RequestParam(required = false) String reason) {
         modulePermissionService.requireCanEdit(MODULE);
-        service.updateStatusById(id, SalesOrderStatus.valueOf(status));
+        String s = status == null ? "" : status.trim().toUpperCase();
+        return switch (s) {
+            case "CONFIRMED" -> service.confirm(id);
+            case "CANCELLED" -> service.cancel(id, reason != null && !reason.isBlank() ? reason : "Cancelled from POS");
+            default -> throw new IllegalArgumentException("Status " + status + " is set by the system and cannot be"
+                    + " changed directly. Use confirm or cancel.");
+        };
+    }
+
+    /** Confirms a draft order: stock check, batch picks and reservation, as saving it confirmed. */
+    @PostMapping("/{id}/confirm")
+    public SalesOrder confirm(@PathVariable Long id) {
+        modulePermissionService.requireCanEdit(MODULE);
+        return service.confirm(id);
+    }
+
+    /**
+     * Cancels an order not yet delivered or invoiced. A reason is required (400); a live delivery
+     * note, an advance still held, or a delivered/invoiced order are refused (409).
+     */
+    @PostMapping("/{id}/cancel")
+    public SalesOrder cancel(@PathVariable Long id, @RequestBody(required = false) RemarksRequest request) {
+        modulePermissionService.requireCanEdit(MODULE);
+        String reason = request != null ? request.remarks : null;
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("A reason is required to cancel a sales order.");
+        }
+        return service.cancel(id, reason);
+    }
+
+    public static class RemarksRequest {
+        public String remarks;
     }
 
     @PostMapping("/{orderId}/items/{itemId}/batch-selection")

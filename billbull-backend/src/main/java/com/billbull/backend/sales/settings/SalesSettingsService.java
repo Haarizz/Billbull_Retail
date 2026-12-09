@@ -84,6 +84,7 @@ public class SalesSettingsService {
                     "Invalid sales settings payload: " + ex.getMessage());
         }
         existing.setId(1L); // Always singleton
+        validateCostCode(existing);
 
         SalesSettings saved = repo.save(existing);
         saved.setDocumentNumbering(documentNumbering);
@@ -120,6 +121,40 @@ public class SalesSettingsService {
                     "Invalid document numbering payload: " + ex.getMessage());
         }
     }
+
+    /**
+     * A key, when given, must be a valid cipher (a POS branch may use it even while the Sales
+     * module shows plain cost); COST_CODE mode additionally needs one to be set.
+     */
+    private void validateCostCode(SalesSettings settings) {
+        String key = settings.getCostCodeKey();
+        boolean hasExtras = settings.getCostCodePrefix() != null || settings.getCostCodeSuffix() != null
+                || settings.getCostCodeDecimalMark() != null;
+        boolean needsKey = settings.getCostDisplayMode() == CostDisplayMode.COST_CODE || hasExtras;
+        if (key == null && !needsKey) return;
+        String problem = CostDisplayMode.validateFormat(key, settings.getCostCodePrefix(),
+                settings.getCostCodeSuffix(), settings.getCostCodeDecimalMark());
+        if (problem != null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, problem);
+        }
+    }
+
+    /** The cost code key for display on other screens (the POS till); null when unset. */
+    @Transactional(readOnly = true)
+    public String getCostCodeKey() {
+        return loadOrDefault().getCostCodeKey();
+    }
+
+    /** The full cost code format (key, prefix, suffix, decimal mark) for other screens; fields null when unset. */
+    @Transactional(readOnly = true)
+    public CostCodeFormat getCostCodeFormat() {
+        SalesSettings s = loadOrDefault();
+        return new CostCodeFormat(s.getCostCodeKey(), s.getCostCodePrefix(), s.getCostCodeSuffix(),
+                s.getCostCodeDecimalMark());
+    }
+
+    /** Tenant cost cipher as stamped onto POS settings. */
+    public record CostCodeFormat(String key, String prefix, String suffix, String decimalMark) { }
 
     /** The stored singleton, or an unsaved defaults instance when the row does not exist yet. */
     private SalesSettings loadOrDefault() {

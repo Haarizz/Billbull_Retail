@@ -507,7 +507,8 @@ class PosApiAuthorizationHardeningTest {
     @Test
     void tillProductPanelsNeedTillAccess() {
         ProductController products = new ProductController(productService, null, null, null, null, permissions, null,
-                new com.billbull.backend.inventory.product.ProductCostMasking(permissions, new com.fasterxml.jackson.databind.ObjectMapper()));
+                new com.billbull.backend.inventory.product.ProductCostMasking(permissions, new com.fasterxml.jackson.databind.ObjectMapper()),
+                null);
         // A user with Retail inventory access but no till has no reason to call the till's panels.
         signIn("HR", OWN);
         assertThrows(AccessDeniedException.class, () -> products.getFavourites(0, 10));

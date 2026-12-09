@@ -66,6 +66,7 @@ import { pickSalesItemPrice, isPolicyOverridingPackings } from '../../utils/sale
 import { computeLineTaxTotals, resolveLineTaxRate } from '@billbull/shared/utils/vatMath';
 import { getBranchTaxSummary } from '../../api/taxApi';
 import { getSalesSettings } from '@billbull/shared/api/salesSettingsApi';
+import { salesCostDisplay } from '@billbull/shared/utils/costCode';
 
 // Ensure you have an axios instance or use fetch
 import api from "@billbull/shared/api/axiosConfig";
@@ -86,6 +87,7 @@ import ProductSelector from '../../components/ProductSelector';
 import CustomerSelector from '../../components/CustomerSelector';
 import CustomerShippingPanel from '../../components/CustomerShippingPanel';
 import CurrencyAmount from '@billbull/shared/components/CurrencyAmount';
+import CostValue from '@billbull/shared/components/CostValue';
 import { resolveCustomer } from '../../utils/customerResolution';
 
 // ✅ SHARED Item Add-Ons modal (BB-026)
@@ -128,6 +130,9 @@ import PriceSourceTag from '@billbull/shared/components/pricing/PriceSourceTag';
 // ==========================================
 // 1. CONFIGURATION
 // ==========================================
+
+// Stand-in event for row-menu handlers reused from the Transaction Preview.
+const PREVIEW_EVENT = { stopPropagation() {} };
 
 const QUOTATION_COLUMNS = [
     { header: 'S.No.', key: 'sNo', width: 8 },
@@ -3653,6 +3658,13 @@ const Quotations = () => {
                         onEdit={(rawQtn) => handlePreviewEdit(rawQtn)}
                         onPrint={(rawQtn) => handlePreviewPrint(rawQtn)}
                         onOpenEmailModal={(rawQtn) => handlePreviewEmail(rawQtn)}
+                        // The listing handlers take a list row (mapBackendToFrontend shape) and an event.
+                        onWhatsApp={(rawQtn) => handleListingWhatsApp(mapBackendToFrontend(rawQtn), PREVIEW_EVENT)}
+                        onRevise={(rawQtn) => handleListingRevise(mapBackendToFrontend(rawQtn), PREVIEW_EVENT)}
+                        onConvertToOrder={(rawQtn) => handleListingConvertToOrder(mapBackendToFrontend(rawQtn), PREVIEW_EVENT)}
+                        onProceedToInvoice={(rawQtn) => handleListingProceedToInvoice(mapBackendToFrontend(rawQtn), PREVIEW_EVENT)}
+                        onChanged={() => refreshData()}
+                        stockCheckRequired={Boolean(salesSettings?.stockCheckRequired)}
                     />
                 )}
 
@@ -4409,7 +4421,7 @@ const Quotations = () => {
                                             <span className="text-slate-500 font-semibold">Total Cost</span>
                                             {(() => {
                                                 const totalCost = items.reduce((sum, item) => sum + ((item.cost || 0) * (item.qty || 0)), 0);
-                                                return <CurrencyAmount value={totalCost} {...displayCurrencyProps} className="font-bold text-slate-700" />;
+                                                return <CostValue value={totalCost} display={salesCostDisplay(salesSettings)} {...displayCurrencyProps} className="font-bold text-slate-700" />;
                                             })()}
                                         </div>
                                         <div className="flex justify-between items-center text-xs border-b border-slate-100 pb-2">
@@ -4424,8 +4436,11 @@ const Quotations = () => {
                                                 const marginPercent = subTotal > 0 ? (margin / subTotal) * 100 : 0;
                                                 return (
                                                     <div className={`font-bold flex items-center gap-1.5 ${marginPercent < 15 ? 'text-orange-500' : 'text-emerald-600'}`}>
-                                                        <CurrencyAmount value={margin} {...displayCurrencyProps} />
-                                                        <span className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">({marginPercent.toFixed(1)}%)</span>
+                                                        {/* Cost Code: the margin is coded too and its % dropped — either would give the cost away. */}
+                                                        <CostValue value={margin} display={salesCostDisplay(salesSettings)} {...displayCurrencyProps} />
+                                                        {salesCostDisplay(salesSettings).mode === 'NORMAL' && (
+                                                            <span className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">({marginPercent.toFixed(1)}%)</span>
+                                                        )}
                                                     </div>
                                                 );
                                             })()}
@@ -4689,6 +4704,7 @@ const Quotations = () => {
                     actionLabel="Add to Quotation"
                     mode="sales"
                     salesItemPricePolicy={salesSettings?.salesItemPricePolicy}
+                    costDisplay={salesCostDisplay(salesSettings)}
                 />
 
                 {/* --- PRINT TEMPLATE PICKER MODAL --- */}

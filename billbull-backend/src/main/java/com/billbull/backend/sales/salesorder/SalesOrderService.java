@@ -110,6 +110,105 @@ public class SalesOrderService {
         this.sourceDocumentPrices = sourceDocumentPrices;
     }
 
+    // Setter-injected (not the constructor): DeliveryNoteService depends on this service, so the
+    // repository is taken directly, and tests that build the service by hand keep working.
+    private com.billbull.backend.sales.delivery.DeliveryNoteRepository deliveryNoteRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDeliveryNoteRepository(com.billbull.backend.sales.delivery.DeliveryNoteRepository deliveryNoteRepository) {
+        this.deliveryNoteRepository = deliveryNoteRepository;
+    }
+
+    // ----------------------------
+    // WORKFLOW: confirm / cancel (V173 stamps)
+    // ----------------------------
+
+    /** Statuses an order can be cancelled from: agreed or not, but nothing delivered or invoiced. */
+    static final java.util.Set<SalesOrderStatus> CANCELLABLE = java.util.EnumSet.of(
+            SalesOrderStatus.DRAFT, SalesOrderStatus.CONFIRMED,
+            SalesOrderStatus.PARTIALLY_PAID, SalesOrderStatus.FULLY_PAID);
+
+    /**
+     * Confirms a draft: the same path as saving it with status CONFIRMED from the editor (stock
+     * check, batch picks, reservation), so the two cannot disagree. Only a draft (409 otherwise).
+     */
+    @Caching(evict = {
+        @CacheEvict(value = "stockAvailability", allEntries = true),
+        @CacheEvict(value = "productList", allEntries = true)
+    })
+    @Transactional(rollbackFor = Exception.class)
+    public SalesOrder confirm(Long id) {
+        SalesOrder order = getById(id);
+        if (order.getStatus() != SalesOrderStatus.DRAFT) {
+            throw new IllegalStateException("Only a draft sales order can be confirmed; "
+                    + order.getSoNumber() + " is " + order.getStatus() + ".");
+        }
+        order.setStatus(SalesOrderStatus.CONFIRMED);
+        // Stamped before save: inside this transaction save() re-reads this same managed instance
+        // as the "existing" order, so its carry-forward keeps these values.
+        order.setConfirmedBy(currentUsername());
+        order.setConfirmedAt(java.time.LocalDateTime.now());
+        return save(order);
+    }
+
+    /**
+     * Cancels an order that has not been delivered or invoiced. Its stock reservation ends with the
+     * status (reservations are counted from CONFIRMED/PAID orders only) and its batch picks are
+     * released. Refused (409) while a delivery note is live against it, or while it holds an advance:
+     * that money must be refunded or applied first, or it would be stranded on a dead order.
+     */
+    @Caching(evict = {
+        @CacheEvict(value = "stockAvailability", allEntries = true),
+        @CacheEvict(value = "productList", allEntries = true)
+    })
+    @Transactional(rollbackFor = Exception.class)
+    public SalesOrder cancel(Long id, String reason) {
+        SalesOrder order = getById(id);
+        String no = order.getSoNumber();
+        if (order.getStatus() == SalesOrderStatus.CANCELLED) {
+            throw new IllegalStateException("Sales order " + no + " is already cancelled.");
+        }
+        if (!CANCELLABLE.contains(order.getStatus())) {
+            throw new IllegalStateException("Sales order " + no + " is " + order.getStatus()
+                    + " and cannot be cancelled. Cancel or return the delivery / invoice instead.");
+        }
+        if (deliveryNoteRepository != null && no != null && deliveryNoteRepository.existsActiveBySalesOrderNo(no)) {
+            throw new IllegalStateException("Sales order " + no
+                    + " has a delivery note in progress. Cancel the delivery note first.");
+        }
+        if (nz(order.getAdvanceAmount()).signum() > 0) {
+            throw new IllegalStateException("Sales order " + no + " holds an advance of "
+                    + nz(order.getAdvanceAmount()).setScale(2, RoundingMode.HALF_UP)
+                    + ". Refund or apply the advance before cancelling the order.");
+        }
+        batchSelectionService.releaseSalesOrder(order.getId());
+        order.setStatus(SalesOrderStatus.CANCELLED);
+        order.setCancelledBy(currentUsername());
+        order.setCancelledAt(java.time.LocalDateTime.now());
+        order.setCancellationReason(reason == null || reason.isBlank() ? null : reason.trim());
+        SalesOrder saved = orderRepo.save(order);
+        hydrateOrderItemDisplayData(saved);
+        return saved;
+    }
+
+    /**
+     * Refuses to turn a cancelled order into a delivery or an invoice. Called by the delivery-note
+     * and invoice flows wherever they take an order up.
+     */
+    public void assertNotCancelled(String soNumber) {
+        if (soNumber == null || soNumber.isBlank()) return;
+        orderRepo.findBySoNumber(soNumber.trim()).ifPresent(so -> {
+            if (so.getStatus() == SalesOrderStatus.CANCELLED) {
+                throw new IllegalStateException("Sales order " + so.getSoNumber() + " is cancelled.");
+            }
+        });
+    }
+
+    private static String currentUsername() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null ? auth.getName() : "System";
+    }
+
     /**
      * Re-resolves and stamps every line on the order's trusted branch, customer and date. The order's
      * line money is computed by the editor, so prices are never filled in here: a client price that
@@ -190,6 +289,18 @@ public class SalesOrderService {
     @Transactional(rollbackFor = Exception.class)
     public SalesOrder save(SalesOrder order) {
         SalesOrder existingOrder = order.getId() != null ? orderRepo.findById(order.getId()).orElse(null) : null;
+        SalesOrderStatus previousStatus = existingOrder != null ? existingOrder.getStatus() : null;
+
+        // A cancelled order is closed: editing it would quietly bring it back to life (and its
+        // stock reservation with it).
+        if (previousStatus == SalesOrderStatus.CANCELLED) {
+            throw new IllegalStateException("Sales order " + existingOrder.getSoNumber()
+                    + " is cancelled and cannot be edited.");
+        }
+        // Who confirmed / cancelled is the server's record, never the request body's.
+        if (existingOrder != order) {
+            order.copyWorkflowStampsFrom(existingOrder);
+        }
 
         // Branch guard + stamp/lock (PDF §3.4 transaction immutability).
         if (existingOrder != null) {
@@ -335,8 +446,11 @@ public class SalesOrderService {
                     : SalesOrderStatus.CONFIRMED);
         } else if (currentStatus == SalesOrderStatus.INVOICED
                 || currentStatus == SalesOrderStatus.DELIVERED
-                || currentStatus == SalesOrderStatus.PARTIALLY_DELIVERED) {
-            order.setStatus(currentStatus); // Never downgrade finalized statuses
+                || currentStatus == SalesOrderStatus.PARTIALLY_DELIVERED
+                || currentStatus == SalesOrderStatus.DISPATCHED) {
+            // Never downgrade finalized statuses. DISPATCHED was missing, so re-saving a dispatched
+            // order as a draft took it back to DRAFT while its goods were on the truck.
+            order.setStatus(currentStatus);
         } else if (requestedStatus == SalesOrderStatus.DRAFT) {
             order.setStatus(SalesOrderStatus.DRAFT);
         } else if (requestedStatus == SalesOrderStatus.CONFIRMED && advance.signum() <= 0) {
@@ -361,6 +475,14 @@ public class SalesOrderService {
             if (!survivingItemIds.isEmpty()) {
                 batchSelectionService.releaseStaleOrderLines(order.getId(), survivingItemIds);
             }
+        }
+
+        // First time out of DRAFT (new order saved confirmed, or a draft confirmed in the editor).
+        if (order.getStatus() != SalesOrderStatus.DRAFT
+                && (previousStatus == null || previousStatus == SalesOrderStatus.DRAFT)
+                && order.getConfirmedAt() == null) {
+            order.setConfirmedBy(currentUsername());
+            order.setConfirmedAt(java.time.LocalDateTime.now());
         }
 
         SalesOrder saved = orderRepo.save(order);
@@ -510,7 +632,7 @@ public class SalesOrderService {
                 .filter(order -> order.getOrderDate() != null
                         && !order.getOrderDate().isBefore(monthStart)
                         && !order.getOrderDate().isAfter(monthEnd))
-                .filter(order -> order.getStatus() != SalesOrderStatus.DRAFT)
+                .filter(order -> order.getStatus() != SalesOrderStatus.DRAFT && order.getStatus() != SalesOrderStatus.CANCELLED)
                 .map(SalesOrder::getOrderTotal)
                 .filter(java.util.Objects::nonNull)
                 .mapToDouble(BigDecimal::doubleValue)
@@ -659,18 +781,6 @@ public class SalesOrderService {
     @Transactional(readOnly = true)
     public java.util.Optional<Long> findIdBySoNumber(String soNumber) {
         return orderRepo.findBySoNumber(soNumber).map(SalesOrder::getId);
-    }
-
-    @Caching(evict = {
-        @CacheEvict(value = "stockAvailability", allEntries = true),
-        @CacheEvict(value = "productList", allEntries = true)
-    })
-    @Transactional
-    public void updateStatusById(Long id, SalesOrderStatus status) {
-        orderRepo.findById(id).ifPresent(order -> {
-            order.setStatus(status);
-            orderRepo.save(order);
-        });
     }
 
     @Transactional

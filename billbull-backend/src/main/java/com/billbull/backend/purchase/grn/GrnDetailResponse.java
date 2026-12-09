@@ -33,5 +33,27 @@ public record GrnDetailResponse(
         String branchName,
         String branchCode,
         // Effective LocationControlMode of the GRN warehouse.
-        String locationControl) {
+        String locationControl,
+        // ---- Transaction Preview: source, audit and QC approval workflow ----
+        String sourceType,
+        Long lpoId,
+        String lpoNumber,
+        String createdBy,
+        java.time.LocalDateTime createdAt,
+        java.time.LocalDateTime updatedAt,
+        java.time.LocalDateTime qcSubmittedAt,
+        String qcSubmittedBy,
+        java.time.LocalDateTime qcDecidedAt,
+        String qcDecidedBy,
+        String qcRemarks,
+        Boolean qcRejected,
+        java.time.LocalDateTime postedAt,
+        String postedBy,
+        // Non-reversed purchase invoices raised from this GRN.
+        List<LinkedInvoice> invoices,
+        // Receiving/logistics references (V168).
+        GrnLogistics logistics) {
+
+    public record LinkedInvoice(Long id, String invoiceNumber, String status) {
+    }
 }

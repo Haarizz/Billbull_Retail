@@ -91,4 +91,12 @@ public interface GrnRepository extends JpaRepository<GrnEntity, Long> {
         default long countBetween(java.time.LocalDate from, java.time.LocalDate to) {
             return countBetween(from, to, null);
         }
+
+        /**
+         * Accepted quantity per (LPO, product) on posted GRNs. Row: [lpoId, productId, acceptedQty].
+         */
+        @Query("SELECT g.lpo.id, gi.product.id, COALESCE(SUM(gi.acceptedQty), 0) FROM GrnItemEntity gi JOIN gi.grn g " +
+                "WHERE g.lpo.id IN :lpoIds AND g.stockPosted = true AND g.isActive = true " +
+                "GROUP BY g.lpo.id, gi.product.id")
+        List<Object[]> sumAcceptedQtyByLpoAndProduct(@Param("lpoIds") java.util.Collection<Long> lpoIds);
 }

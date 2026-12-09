@@ -1707,6 +1707,7 @@ public class InventoryReportDataService {
             case STOCK_TRANSFER_IN, STOCK_TRANSFER_OUT -> "Transfer";
             case SALES_RETURN -> "Return";
             case BIN_MOVE -> "Bin move";
+            case PURCHASE_RETURN -> "GRV";
             case STOCK_TAKE_ADJUSTMENT, STOCK_TAKE, STOCK_TAKE_BATCH -> bd(m.getQuantity()).compareTo(BigDecimal.ZERO) >= 0 ? "Adj+" : "Adj-";
             default -> sourceType.name().replace('_', ' ');
         };

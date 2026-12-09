@@ -187,6 +187,39 @@ public class SalesInvoice implements com.billbull.backend.common.ownership.Owned
     @Enumerated(EnumType.STRING)
     private SalesInvoiceStatus status;
 
+    // ---- Workflow stamps (V175): server-owned. save() restores them from the stored row, so a
+    // request body can neither forge nor wipe them. ----
+    @Column(name = "posted_by", length = 150)
+    private String postedBy;
+    @Column(name = "posted_at")
+    private LocalDateTime postedAt;
+    @Column(name = "cancelled_by", length = 150)
+    private String cancelledBy;
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+    @Column(name = "cancellation_reason", length = 1000)
+    private String cancellationReason;
+
+    public String getPostedBy() { return postedBy; }
+    public void setPostedBy(String postedBy) { this.postedBy = postedBy; }
+    public LocalDateTime getPostedAt() { return postedAt; }
+    public void setPostedAt(LocalDateTime postedAt) { this.postedAt = postedAt; }
+    public String getCancelledBy() { return cancelledBy; }
+    public void setCancelledBy(String cancelledBy) { this.cancelledBy = cancelledBy; }
+    public LocalDateTime getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(LocalDateTime cancelledAt) { this.cancelledAt = cancelledAt; }
+    public String getCancellationReason() { return cancellationReason; }
+    public void setCancellationReason(String cancellationReason) { this.cancellationReason = cancellationReason; }
+
+    /** Copies the server-owned workflow stamps from the stored row ({@code null} = clear them). */
+    public void copyWorkflowStampsFrom(SalesInvoice stored) {
+        this.postedBy = stored != null ? stored.postedBy : null;
+        this.postedAt = stored != null ? stored.postedAt : null;
+        this.cancelledBy = stored != null ? stored.cancelledBy : null;
+        this.cancelledAt = stored != null ? stored.cancelledAt : null;
+        this.cancellationReason = stored != null ? stored.cancellationReason : null;
+    }
+
     /**
      * Whether line prices on this invoice are entered VAT-exclusive (tax
      * added on top) or VAT-inclusive (tax extracted out of the line).

@@ -1,131 +1,40 @@
-import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import {
-    X, Edit, Printer, Mail, Copy, Clock, User, MessageSquare, GitBranch,
-    Building2, Link2, CalendarClock, MoreHorizontal, ChevronDown,
+    X, Edit, Printer, Mail, Clock, User, MessageSquare, MessageCircle, GitBranch,
+    Building2, Link2, CalendarClock, Send, Check, RotateCcw, ArrowRightLeft, FileText,
+    AlertTriangle, ExternalLink,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import RecordPreviewShell from './RecordPreviewShell';
 import QuotationItemsTable from './QuotationItemsTable';
-import { getQuotationById } from '../../../api/quotationApi';
-import { getQuotationStatusBadge, resolveQuotationSourceType } from '../utils/quotationStatusBadge';
+import { OverflowMenu, MenuItem, CopyField, InfoRow, RailCard, SummaryStrip } from '../../Purchase/components/previewParts';
+import {
+    QuotationApprovalWorkflowCard, QuotationNextStepStrip, QuotationDecisionDialog, daysToExpiry,
+} from './QuotationApprovalWorkflow';
+import {
+    getQuotationById, submitQuotation, approveQuotation, rejectQuotation, reopenQuotation, checkQuotationStock,
+} from '../../../api/quotationApi';
+import { getQuotationStatusBadge, resolveQuotationSourceType, normalizeQuotationStatus } from '../utils/quotationStatusBadge';
 import { getAvailableQuotationActions } from '../utils/quotationActionRules';
 import { buildQuotationTimeline } from '../utils/buildQuotationTimeline';
 import { resolveCustomer, resolveDefaultShippingAddress } from '../../../utils/customerResolution';
 import { formatDisplayDate } from '@billbull/shared/utils/dateUtils';
-import { copyToClipboard } from '../../../utils/clipboard';
 import CurrencyAmount from '@billbull/shared/components/CurrencyAmount';
-import { usePermission } from '../../../hooks/usePermission';
+import { usePermissions } from '@billbull/shared/context/PermissionContext';
 
-// Small dropdown for secondary header actions (collapses into "More" below xl).
-function OverflowMenu({ children, label = 'More' }) {
-    const [open, setOpen] = useState(false);
-    const ref = useRef(null);
-    useEffect(() => {
-        if (!open) return undefined;
-        const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-        document.addEventListener('mousedown', onDoc);
-        return () => document.removeEventListener('mousedown', onDoc);
-    }, [open]);
-    return (
-        <div className="relative" ref={ref}>
-            <button
-                type="button"
-                onClick={() => setOpen((v) => !v)}
-                aria-haspopup="menu"
-                aria-expanded={open}
-                className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium"
-            >
-                <MoreHorizontal size={14} /> {label}
-            </button>
-            {open && (
-                <div role="menu" onClick={() => setOpen(false)} className="absolute right-0 mt-1 z-30 min-w-42 bg-white border border-slate-200 rounded-lg shadow-lg py-1 animate-in fade-in slide-in-from-top-1 duration-150">
-                    {children}
-                </div>
-            )}
-        </div>
-    );
-}
+const MODULE = 'sales.quotation';
+const num = (v) => Number(v ?? 0);
+const errorMessage = (err, fallback) => err?.response?.data?.message
+    || (typeof err?.response?.data === 'string' ? err.response.data : null)
+    || err?.message || fallback;
 
-function MenuItem({ onClick, icon: Icon, children, disabled }) {
-    return (
-        <button
-            type="button"
-            role="menuitem"
-            onClick={onClick}
-            disabled={disabled}
-            className="w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 text-slate-700 hover:bg-slate-50"
-        >
-            {Icon && <Icon size={13} className="text-slate-400" />} {children}
-        </button>
-    );
-}
-
-function CopyField({ label, value, className = '' }) {
-    if (!value) return null;
-    return (
-        <button
-            type="button"
-            onClick={() => copyToClipboard(value, label)}
-            className={`inline-flex items-center gap-1 hover:text-[#D99A00] transition-colors ${className}`}
-            title={`Copy ${label}`}
-        >
-            <span className="truncate">{value}</span>
-            <Copy size={11} className="shrink-0" />
-        </button>
-    );
-}
-
-function InfoRow({ label, value, copyable = false, copyLabel }) {
-    const has = value != null && value !== '';
-    const text = has ? String(value) : '';
-    return (
-        <div className="flex items-start justify-between gap-3 py-1 text-xs">
-            <span className="text-slate-400 shrink-0">{label}</span>
-            {has ? (
-                copyable
-                    ? <CopyField label={copyLabel || label} value={value} className="text-slate-700 font-medium min-w-0 justify-end" />
-                    : <span className="text-slate-700 font-medium text-right min-w-0 wrap-break-word" title={text}>{value}</span>
-            ) : (
-                <span className="text-slate-300">—</span>
-            )}
-        </div>
-    );
-}
-
-function RailCard({ title, icon: Icon, children, collapsible = false, defaultOpen = true }) {
-    const [open, setOpen] = useState(defaultOpen);
-    return (
-        <section className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-            {collapsible ? (
-                <button
-                    type="button"
-                    onClick={() => setOpen((v) => !v)}
-                    aria-expanded={open}
-                    className="w-full px-4 py-2.5 border-b border-slate-100 flex items-center justify-between text-left xl:cursor-default"
-                >
-                    <h2 className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                        <Icon size={14} className="text-[#D99A00]" /> {title}
-                    </h2>
-                    <ChevronDown size={15} className={`text-slate-400 transition-transform xl:hidden ${open ? 'rotate-180' : ''}`} />
-                </button>
-            ) : (
-                <div className="px-4 py-2.5 border-b border-slate-100">
-                    <h2 className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                        <Icon size={14} className="text-[#D99A00]" /> {title}
-                    </h2>
-                </div>
-            )}
-            <div className={`px-4 py-2.5 ${collapsible && !open ? 'hidden xl:block' : ''}`}>{children}</div>
-        </section>
-    );
-}
-
-// A quotation may carry the customer as "Name - CODE"; strip the code for display.
 // Snapshot N captures the version that was live before revision N, i.e. Rev N-1.
 function snapshotVersionLabel(revision) {
     const version = (Number(revision.revisionNumber) || 1) - 1;
     return version > 0 ? `Rev ${String(version).padStart(2, '0')}` : 'Original';
 }
 
+// A quotation may carry the customer as "Name - CODE"; strip the code for display.
 function customerDisplayName(qtn) {
     const raw = qtn?.customer || qtn?.customerName || '';
     if (qtn?.customerCode && raw.endsWith(` - ${qtn.customerCode}`)) {
@@ -134,10 +43,16 @@ function customerDisplayName(qtn) {
     return raw;
 }
 
-// Read-only Transaction Preview for a Quotation — the quotation analog of the
-// Sales Order preview. Reuses the document-agnostic RecordPreviewShell. A
-// quotation has no payments, so the workspace's second tab shows Revisions
-// (a quotation's real history spine) instead of a payment ledger.
+const SUCCESS = {
+    submit: (no) => `${no} submitted for approval.`,
+    approve: (no) => `${no} approved.`,
+    reject: (no) => `${no} rejected.`,
+    reopen: (no) => `${no} reopened as a draft.`,
+};
+
+// Transaction Preview for a Quotation. Shows the approval workflow and runs its steps
+// (submit → approve / reject → reopen) in place, then hands off to the page for
+// convert-to-SO / proceed-to-invoice / revise / print / email, which need the editor.
 export default function QuotationPreview({
     quotationId,
     customersList = [],
@@ -146,16 +61,27 @@ export default function QuotationPreview({
     onEdit,
     onPrint,
     onOpenEmailModal,
+    onWhatsApp,
+    onRevise,
+    onConvertToOrder,
+    onProceedToInvoice,
+    onChanged,
+    stockCheckRequired = false,
     isPrinting = false,
 }) {
     const [quotation, setQuotation] = useState(null);
     const [loadState, setLoadState] = useState('loading');
     const [activeTab, setActiveTab] = useState('revisions');
-    const { canEdit } = usePermission('SALES');
+    const [dialog, setDialog] = useState(null); // 'submit' | 'approve' | 'reject' | 'reopen'
+    const [busy, setBusy] = useState(false);
+    const [stock, setStock] = useState(null);
+    const { canEdit: canEditModule, canApprove: canApproveModule } = usePermissions();
+    const canEdit = canEditModule(MODULE);
+    const canApprove = canApproveModule(MODULE);
 
-    const fetchQuotation = useCallback(async () => {
+    const fetchQuotation = useCallback(async ({ quiet = false } = {}) => {
         if (!quotationId) return;
-        setLoadState('loading');
+        if (!quiet) setLoadState('loading');
         try {
             const data = await getQuotationById(quotationId);
             if (!data) { setLoadState('not-found'); return; }
@@ -170,7 +96,7 @@ export default function QuotationPreview({
     }, [quotationId]);
 
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    useEffect(() => { fetchQuotation(); setActiveTab('revisions'); }, [fetchQuotation]);
+    useEffect(() => { fetchQuotation(); setActiveTab('revisions'); setDialog(null); }, [fetchQuotation]);
 
     const revisions = useMemo(() => quotation?.revisions || [], [quotation]);
     const timeline = useMemo(() => buildQuotationTimeline(quotation, revisions), [quotation, revisions]);
@@ -182,38 +108,100 @@ export default function QuotationPreview({
     );
 
     const actions = useMemo(() => getAvailableQuotationActions(quotation?.status), [quotation?.status]);
-    const canEditQuotation = canEdit && actions.edit;
-    const canPrint = actions.print;
-    const canEmail = actions.email;
 
     if (!quotationId) return null;
 
-    const num = (v) => Number(v ?? 0);
+    const canEditQuotation = canEdit && actions.edit;
+    const canPrint = actions.print;
+    const canEmail = actions.email;
+    const canSubmit = canEdit && actions.submit;
+    const canDecide = canApprove && actions.approve;
+    const canReopen = canEdit && actions.reopen;
+    const canConvert = canEdit && actions.convert;
+    const canRevise = canEdit && actions.revise && Boolean(onRevise);
+
+    const statusKey = normalizeQuotationStatus(quotation?.status);
     const statusBadge = quotation ? getQuotationStatusBadge(quotation.status) : null;
     const sourceType = quotation ? resolveQuotationSourceType(quotation) : null;
     const currency = quotationCurrency;
 
     const items = (quotation?.items) || [];
     const itemCount = items.length;
-    const totalQty = items.reduce((s, i) => s + Number(i.quantity ?? i.qty ?? 0), 0);
+    const totalQty = items.reduce((s, i) => s + num(i.quantity ?? i.qty), 0);
     const grandTotal = num(quotation?.totalAmount ?? quotation?.total);
     const discountTotal = num(quotation?.billDiscountAmount ?? quotation?.discountAmount);
     const taxTotal = num(quotation?.taxTotal ?? quotation?.totalTax ?? quotation?.taxAmount
         ?? items.reduce((s, i) => s + num(i.taxAmount ?? i.taxAmt), 0));
 
-    const isExpired = String(quotation?.status || '').toUpperCase() === 'EXPIRED';
+    const left = daysToExpiry(quotation);
+    const isOpen = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED'].includes(statusKey);
+    const isExpired = statusKey === 'EXPIRED' || (isOpen && left != null && left < 0);
+    const expiringSoon = isOpen && left != null && left >= 0 && left <= 2;
 
     const notes = quotation?.notesToCustomer || quotation?.customerNotes || '';
+    const internalNotes = quotation?.internalNotes || '';
     const shippingAddress = quotation?.shippingAddress || (customer ? resolveDefaultShippingAddress(customer) : '');
 
-    // ── Section 1: Transaction header ──
+    // ---- workflow step execution (stays on this preview, then refreshes) ----
+    const openDialog = async (mode) => {
+        setDialog(mode);
+        if (mode !== 'approve' || !quotation?.id) { setStock(null); return; }
+        setStock({ loading: true });
+        try {
+            const lines = await checkQuotationStock(quotation.id);
+            setStock({ lines: Array.isArray(lines) ? lines : [] });
+        } catch {
+            setStock({ error: true });
+        }
+    };
+
+    const runStep = async (mode, remarks) => {
+        if (!quotation?.id) return;
+        setBusy(true);
+        try {
+            if (mode === 'submit') await submitQuotation(quotation.id);
+            else if (mode === 'approve') await approveQuotation(quotation.id, remarks);
+            else if (mode === 'reject') await rejectQuotation(quotation.id, remarks);
+            else if (mode === 'reopen') await reopenQuotation(quotation.id);
+            toast.success(SUCCESS[mode]?.(quotation.qtnNo) || 'Done.');
+            setDialog(null);
+            await fetchQuotation({ quiet: true });
+            onChanged?.();
+        } catch (err) {
+            toast.error(errorMessage(err, 'Action failed.'));
+            // Someone else may have moved it on — show the current state.
+            if (err?.response?.status === 409) { setDialog(null); await fetchQuotation({ quiet: true }); onChanged?.(); }
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    // The one action that moves the quotation forward, shown as the primary button.
+    const primary = (() => {
+        if (!quotation) return null;
+        if (canSubmit && !isExpired) return { key: 'submit', label: 'Submit for Approval', icon: Send, onClick: () => openDialog('submit'), cls: 'bg-[#F5C742] hover:bg-[#E5B732] text-slate-900' };
+        if (canSubmit && isExpired && canEditQuotation) return { key: 'extend', label: 'Extend Validity', icon: CalendarClock, onClick: () => onEdit?.(quotation), cls: 'bg-[#F5C742] hover:bg-[#E5B732] text-slate-900' };
+        if (canDecide) return { key: 'approve', label: 'Approve', icon: Check, onClick: () => openDialog('approve'), cls: 'bg-emerald-600 hover:bg-emerald-700 text-white' };
+        if (canConvert && onConvertToOrder) return { key: 'convert', label: 'Convert to Sales Order', icon: ArrowRightLeft, onClick: () => onConvertToOrder(quotation), cls: 'border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700' };
+        if (canReopen) return { key: 'reopen', label: 'Reopen as Draft', icon: RotateCcw, onClick: () => openDialog('reopen'), cls: 'border border-slate-300 bg-white hover:bg-slate-50 text-slate-700' };
+        return null;
+    })();
+
     const secondaryActions = (
         <>
-            {canEmail && <MenuItem onClick={() => onOpenEmailModal?.(quotation)} icon={Mail}>Email</MenuItem>}
             {canEditQuotation && <MenuItem onClick={() => onEdit?.(quotation)} icon={Edit}>Edit</MenuItem>}
+            {canEmail && <MenuItem onClick={() => onOpenEmailModal?.(quotation)} icon={Mail}>Email</MenuItem>}
+            {canEmail && onWhatsApp && <MenuItem onClick={() => onWhatsApp(quotation)} icon={MessageCircle}>WhatsApp</MenuItem>}
+            {canDecide && <MenuItem onClick={() => openDialog('reject')} icon={X} danger>Reject</MenuItem>}
+            {canConvert && onProceedToInvoice && <MenuItem onClick={() => onProceedToInvoice(quotation)} icon={FileText}>Proceed to Invoice</MenuItem>}
+            {canConvert && onConvertToOrder && primary?.key !== 'convert' && <MenuItem onClick={() => onConvertToOrder(quotation)} icon={ArrowRightLeft}>Convert to Sales Order</MenuItem>}
+            {canRevise && <MenuItem onClick={() => onRevise(quotation)} icon={GitBranch}>Revise</MenuItem>}
+            {canReopen && primary?.key !== 'reopen' && <MenuItem onClick={() => openDialog('reopen')} icon={RotateCcw}>Reopen as Draft</MenuItem>}
         </>
     );
+    const hasSecondary = canEditQuotation || canEmail || canDecide || (canConvert && (onProceedToInvoice || onConvertToOrder)) || canRevise || canReopen;
 
+    // ── Section 1: Transaction header ──
     const headerContent = quotation && (
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm px-4 md:px-5 py-3.5">
             <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
@@ -224,6 +212,11 @@ export default function QuotationPreview({
                         </h1>
                         {statusBadge && <span className={statusBadge.colorClasses}>{statusBadge.label}</span>}
                         {sourceType && <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${sourceType.color}`}>{sourceType.label}</span>}
+                        {expiringSoon && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-orange-50 text-orange-700 border-orange-200">
+                                <AlertTriangle size={10} /> {left === 0 ? 'Expires today' : `Expires in ${left}d`}
+                            </span>
+                        )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                         <span className="flex items-center gap-1 font-medium text-slate-700 min-w-0 max-w-full">
@@ -239,12 +232,24 @@ export default function QuotationPreview({
 
                 {/* Action toolbar (md+; mobile uses the sticky bar) */}
                 <div className="hidden md:flex flex-wrap items-center justify-end gap-2 shrink-0 max-w-full">
+                    {primary && (
+                        <button onClick={primary.onClick} disabled={busy} className={`h-8 px-3 rounded-md flex items-center gap-1.5 text-xs font-bold disabled:opacity-50 ${primary.cls}`}>
+                            <primary.icon size={13} /> {primary.label}
+                        </button>
+                    )}
+                    {canDecide && (
+                        <button onClick={() => openDialog('reject')} disabled={busy} className="h-8 px-3 rounded-md border border-red-200 bg-white hover:bg-red-50 text-red-600 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                            <X size={13} /> Reject
+                        </button>
+                    )}
                     {canPrint && (
-                        <button onClick={() => onPrint?.(quotation)} disabled={isPrinting} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                        <button onClick={() => onPrint?.(quotation)} disabled={isPrinting}
+                            className={`h-8 px-3 rounded-md flex items-center gap-1.5 text-xs disabled:opacity-50 ${primary
+                                ? 'border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-medium'
+                                : 'bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 font-bold'}`}>
                             <Printer size={13} /> Print
                         </button>
                     )}
-
                     <div className="hidden xl:flex items-center gap-2">
                         {canEmail && (
                             <button onClick={() => onOpenEmailModal?.(quotation)} title="Email quotation" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium">
@@ -257,18 +262,13 @@ export default function QuotationPreview({
                             </button>
                         )}
                     </div>
-
-                    {(canEmail || canEditQuotation) && (
-                        <div className="xl:hidden">
-                            <OverflowMenu>{secondaryActions}</OverflowMenu>
-                        </div>
-                    )}
-
+                    {hasSecondary && <OverflowMenu>{secondaryActions}</OverflowMenu>}
                     <button onClick={onBack} aria-label="Close preview" className="group h-8 w-8 rounded-md border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-slate-500 hover:text-red-500 flex items-center justify-center transition-colors">
                         <X size={15} />
                     </button>
                 </div>
             </div>
+            <QuotationNextStepStrip quotation={quotation} />
         </div>
     );
 
@@ -282,23 +282,18 @@ export default function QuotationPreview({
         { label: 'Revisions', node: <span className="text-sm font-bold text-slate-800 tabular-nums">{revisions.length}</span> },
         {
             label: 'Valid Till',
-            node: <span className={`text-sm font-bold tabular-nums ${isExpired ? 'text-amber-600' : 'text-slate-800'}`}>{quotation?.validTill ? formatDisplayDate(quotation.validTill) : '—'}</span>,
-            tint: isExpired ? 'bg-amber-50/50 border-amber-100' : undefined,
+            node: (
+                <span className={`text-sm font-bold tabular-nums ${isExpired ? 'text-amber-600' : expiringSoon ? 'text-orange-600' : 'text-slate-800'}`}>
+                    {quotation?.validTill ? formatDisplayDate(quotation.validTill) : '—'}
+                </span>
+            ),
+            icon: isExpired || expiringSoon ? AlertTriangle : undefined,
+            iconCls: isExpired ? 'text-amber-500' : 'text-orange-500',
+            tint: isExpired ? 'bg-amber-50/50 border-amber-100' : expiringSoon ? 'bg-orange-50/50 border-orange-100' : undefined,
         },
     ];
 
-    const summaryContent = quotation && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 gap-2">
-            {summaryTiles.map((t) => (
-                <div key={t.label} className={`border rounded-lg px-3 py-2 text-center bg-white flex flex-col justify-center ${t.tint || 'border-slate-200'} shadow-sm`}>
-                    <div className="text-[10px] uppercase tracking-wide text-slate-400 font-bold mb-1 flex items-center justify-center gap-1 truncate">
-                        {t.label}
-                    </div>
-                    <div className="truncate">{t.node}</div>
-                </div>
-            ))}
-        </div>
-    );
+    const summaryContent = quotation && <SummaryStrip tiles={summaryTiles} />;
 
     // ── Section 3a: Primary workspace column ──
     const itemsTable = quotation && <QuotationItemsTable quotation={quotation} currency={currency} />;
@@ -306,7 +301,7 @@ export default function QuotationPreview({
     const tabs = quotation ? [
         { key: 'revisions', label: 'Revisions', icon: GitBranch, count: revisions.length },
         { key: 'timeline', label: 'Timeline', icon: Clock, count: timeline.length },
-        notes && { key: 'notes', label: 'Notes', icon: MessageSquare },
+        (notes || internalNotes) && { key: 'notes', label: 'Notes', icon: MessageSquare },
     ].filter(Boolean) : [];
 
     const effectiveTab = tabs.some((t) => t.key === activeTab) ? activeTab : (tabs[0]?.key);
@@ -317,13 +312,8 @@ export default function QuotationPreview({
                 {tabs.map((t) => {
                     const active = t.key === effectiveTab;
                     return (
-                        <button
-                            key={t.key}
-                            role="tab"
-                            aria-selected={active}
-                            onClick={() => setActiveTab(t.key)}
-                            className={`relative px-3 py-2.5 text-xs font-semibold flex items-center gap-1.5 transition-colors ${active ? 'text-[#8A6200]' : 'text-slate-500 hover:text-slate-700'}`}
-                        >
+                        <button key={t.key} role="tab" aria-selected={active} onClick={() => setActiveTab(t.key)}
+                            className={`relative px-3 py-2.5 text-xs font-semibold flex items-center gap-1.5 transition-colors ${active ? 'text-[#8A6200]' : 'text-slate-500 hover:text-slate-700'}`}>
                             <t.icon size={13} className={active ? 'text-[#D99A00]' : 'text-slate-400'} />
                             {t.label}
                             {t.count != null && t.count > 0 && (
@@ -405,10 +395,11 @@ export default function QuotationPreview({
                             <ol className="space-y-2.5">
                                 {timeline.map((ev) => (
                                     <li key={ev.key} className="flex items-start gap-3 text-xs">
-                                        <span className="mt-1 w-2 h-2 rounded-full bg-[#F5C742] shrink-0" />
+                                        <span className={`mt-1 w-2 h-2 rounded-full shrink-0 ${ev.tone === 'red' ? 'bg-red-500' : 'bg-[#F5C742]'}`} />
                                         <div className="min-w-0">
                                             <div className="font-medium text-slate-700 wrap-break-word">{ev.label}{ev.amount != null ? <> — <CurrencyAmount value={ev.amount} currency={currency} className="inline tabular-nums" /></> : null}</div>
                                             <div className="text-slate-400">{formatDisplayDate(ev.date)}{ev.by ? ` · ${ev.by}` : ''}</div>
+                                            {ev.remarks && <div className="mt-0.5 text-[11px] italic text-slate-500 wrap-break-word">“{ev.remarks}”</div>}
                                         </div>
                                     </li>
                                 ))}
@@ -417,22 +408,45 @@ export default function QuotationPreview({
                     </div>
                 )}
                 {effectiveTab === 'notes' && (
-                    <div className="p-4 md:p-5 text-xs text-slate-700 whitespace-pre-wrap">{notes}</div>
+                    <div className="p-4 md:p-5 space-y-4 text-xs">
+                        {notes && (
+                            <div>
+                                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-bold mb-1">Notes to customer</div>
+                                <div className="text-slate-700 whitespace-pre-wrap">{notes}</div>
+                            </div>
+                        )}
+                        {internalNotes && (
+                            <div>
+                                <div className="text-[10px] uppercase tracking-wide text-slate-400 font-bold mb-1">Internal notes</div>
+                                <div className="text-slate-700 whitespace-pre-wrap bg-[#FFF8E7] border border-[#FDE6A9] rounded-md px-3 py-2">{internalNotes}</div>
+                            </div>
+                        )}
+                    </div>
                 )}
             </div>
         </section>
     );
 
-    const primaryContent = quotation && (
-        <>
-            {itemsTable}
-            {tabbedContent}
-        </>
-    );
+    const primaryContent = quotation && (<>{itemsTable}{tabbedContent}</>);
 
     // ── Section 3b: Right rail ──
     const rightRail = quotation && (
         <>
+            <QuotationApprovalWorkflowCard
+                quotation={quotation}
+                canDecide={canDecide}
+                canSubmit={canSubmit && !isExpired}
+                canReopen={canReopen}
+                canConvert={canConvert}
+                busy={busy}
+                onSubmit={() => openDialog('submit')}
+                onApprove={() => openDialog('approve')}
+                onReject={() => openDialog('reject')}
+                onReopen={() => openDialog('reopen')}
+                onConvertToOrder={onConvertToOrder ? () => onConvertToOrder(quotation) : null}
+                onProceedToInvoice={onProceedToInvoice ? () => onProceedToInvoice(quotation) : null}
+            />
+
             <RailCard title="Customer Information" icon={User} collapsible defaultOpen>
                 <div className="divide-y divide-slate-50">
                     <InfoRow label="Name" value={custName} />
@@ -450,7 +464,11 @@ export default function QuotationPreview({
                     <InfoRow label="Valid Till" value={quotation.validTill ? formatDisplayDate(quotation.validTill) : ''} />
                     <InfoRow label="Payment Terms" value={quotation.paymentTerms} />
                     <InfoRow label="Delivery Type" value={quotation.deliveryType} />
+                    <InfoRow label="Expected Dispatch" value={quotation.expectedDispatch ? formatDisplayDate(quotation.expectedDispatch) : ''} />
+                    <InfoRow label="Price Level" value={quotation.priceLevelName} />
                     <InfoRow label="Currency" value={quotation.currency} />
+                    <InfoRow label="Submitted By" value={quotation.submittedBy} />
+                    <InfoRow label="Approved By" value={quotation.approvedBy} />
                 </div>
             </RailCard>
 
@@ -460,6 +478,7 @@ export default function QuotationPreview({
                         <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[10px] text-slate-600 max-w-full" title={`Inquiry: ${quotation.sourceInquiryNumber}`}>
                             <span className="text-slate-400 shrink-0">Inquiry:</span>
                             <span className="font-medium text-slate-700 truncate">{quotation.sourceInquiryNumber}</span>
+                            <ExternalLink size={10} className="shrink-0 text-slate-300" />
                         </span>
                     </div>
                 </RailCard>
@@ -470,34 +489,46 @@ export default function QuotationPreview({
     // Mobile-only action bar.
     const mobileActionBar = quotation && (
         <div className="flex items-center gap-2">
-            {canPrint && (
+            {primary ? (
+                <button onClick={primary.onClick} disabled={busy} className={`flex-1 h-10 rounded-md flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50 ${primary.cls}`}>
+                    <primary.icon size={14} /> {primary.label}
+                </button>
+            ) : canPrint && (
                 <button onClick={() => onPrint?.(quotation)} disabled={isPrinting} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
                     <Printer size={14} /> Print
                 </button>
             )}
-            {canEmail && (
-                <button onClick={() => onOpenEmailModal?.(quotation)} className="flex-1 h-10 border border-slate-300 rounded-md bg-white text-slate-700 flex items-center justify-center gap-1.5 text-xs font-bold">
-                    <Mail size={14} /> Email
+            {primary && canPrint && (
+                <button onClick={() => onPrint?.(quotation)} disabled={isPrinting} aria-label="Print" className="h-10 w-10 border border-slate-300 rounded-md bg-white text-slate-700 flex items-center justify-center disabled:opacity-50">
+                    <Printer size={15} />
                 </button>
             )}
-            {canEditQuotation && (
-                <button onClick={() => onEdit?.(quotation)} aria-label="Edit" className="h-10 w-10 border border-slate-300 rounded-md bg-white text-slate-700 flex items-center justify-center">
-                    <Edit size={15} />
-                </button>
-            )}
+            {hasSecondary && <OverflowMenu>{secondaryActions}</OverflowMenu>}
         </div>
     );
 
     return (
-        <RecordPreviewShell
-            loadState={loadState}
-            onBack={onBack}
-            onRetry={fetchQuotation}
-            headerContent={headerContent}
-            summaryContent={summaryContent}
-            primaryContent={primaryContent}
-            rightRail={rightRail}
-            mobileActionBar={mobileActionBar}
-        />
+        <>
+            <RecordPreviewShell
+                loadState={loadState}
+                onBack={onBack}
+                onRetry={fetchQuotation}
+                headerContent={headerContent}
+                summaryContent={summaryContent}
+                primaryContent={primaryContent}
+                rightRail={rightRail}
+                mobileActionBar={mobileActionBar}
+            />
+            <QuotationDecisionDialog
+                key={dialog || 'none'}
+                mode={dialog}
+                quotation={quotation}
+                busy={busy}
+                stock={stock}
+                stockCheckRequired={stockCheckRequired}
+                onCancel={() => setDialog(null)}
+                onConfirm={(remarks) => runStep(dialog, remarks)}
+            />
+        </>
     );
 }

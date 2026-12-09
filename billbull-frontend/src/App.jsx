@@ -52,6 +52,7 @@ import VendorPortal from "./pages/Purchase/RFQ/portal/VendorPortal";
 import PublicDocument from "./pages/PublicDocument/PublicDocument";
 import PurchaseInvoices from "./pages/Purchase/Invoice/PurchaseInvoices";
 import GRN from "./pages/Purchase/GRN/GRN";
+import GoodsReturnVoucher from "./pages/Purchase/GRV/GoodsReturnVoucher";
 import PaymentVoucher from "./pages/Purchase/Payment/PaymentVoucher";
 import Employees from "./pages/HR/Emp_Role.jsx/Employees";
 import SalaryPayments from "./pages/HR/SalaryPayment/SalaryPayments";
@@ -65,6 +66,7 @@ import DeliveryNote from "./pages/Sales/DeliveryNote";
 import SalesInvoice from "./pages/Sales/SalesInvoice";
 import Ledger from "./pages/Financials/Ledger";
 import SalesReturn from "./pages/Sales/SalesReturn";
+import CreditVoucherRegister from "./pages/Sales/CreditVouchers/CreditVoucherRegister";
 import Payment from "./pages/Sales/Payment";
 import JournalVoucher from "./pages/Financials/JournalVoucher";
 import Expenses from "./pages/Financials/Expenses";
@@ -90,6 +92,7 @@ import SalesSettings from "./pages/Sales/SalesSettings";
 import PriceLevels from "./pages/Sales/PriceLevels";
 import POSSales from "@billbull/shared/pages/Sales/POSSales";
 import CashMovements from "./pages/Sales/CashMovements";
+import OfflineSalesReview from "./pages/Sales/OfflineSalesReview";
 import PurchasePrintEmailTemplates from "./pages/Purchase/PurchasePrintEmailTemplates";
 import StockTaking from "./pages/Inventory/StockTaking/StockTaking";
 import InventoryReports from "./pages/Inventory/Reports/InventoryReports.tsx";
@@ -397,6 +400,14 @@ function App() {
                         </ResourceGuard>
                       }
                     />
+                    <Route
+                      path="/purchases/grv"
+                      element={
+                        <ResourceGuard module="purchases.grv">
+                          <GoodsReturnVoucher />
+                        </ResourceGuard>
+                      }
+                    />
 
 
 
@@ -510,6 +521,15 @@ function App() {
                     />
 
                     <Route
+                      path="/sales/credit-vouchers"
+                      element={
+                        <ResourceGuard module="sales.return">
+                          <CreditVoucherRegister />
+                        </ResourceGuard>
+                      }
+                    />
+
+                    <Route
                       path="/sales/pos"
                       element={
                         // sales.pos is the till permission the POS APIs enforce; sales.invoice
@@ -527,6 +547,17 @@ function App() {
                       element={
                         <ResourceGuard module="permissions.pos.cashmovement.view">
                           <CashMovements />
+                        </ResourceGuard>
+                      }
+                    />
+
+                    <Route
+                      path="/sales/offline-review"
+                      element={
+                        // Viewing needs the till permission; posting and closing are refused by the
+                        // server unless the user is an administrator.
+                        <ResourceGuard module="sales.pos">
+                          <OfflineSalesReview />
                         </ResourceGuard>
                       }
                     />

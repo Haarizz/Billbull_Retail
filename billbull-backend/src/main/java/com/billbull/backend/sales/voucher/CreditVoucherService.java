@@ -67,6 +67,10 @@ public class CreditVoucherService {
     @Autowired
     private AuditLogService auditLogService;
 
+    /** Branch scope for the back-office register and cancel; null in hand-built tests. */
+    @Autowired(required = false)
+    private com.billbull.backend.settings.branch.BranchAccessService branchAccessService;
+
     // =====================================================================
     // Issue
     // =====================================================================
@@ -363,6 +367,21 @@ public class CreditVoucherService {
      */
     @Transactional
     public CreditVoucher cancel(Long voucherId, String reason) {
+        return cancel(voucherId, reason, null);
+    }
+
+    /**
+     * Withdraws the voucher of a sales return that is being reversed. Same checks and ledger row as
+     * {@link #cancel(Long, String)}, but the journal undoes the issue ({@code Dr 2061 / Cr AR})
+     * instead of releasing the balance to Sales Returns, because the reversal's own contra puts AR
+     * back up.
+     */
+    @Transactional
+    public CreditVoucher cancelForReturnReversal(Long voucherId, String returnNumber) {
+        return cancel(voucherId, "Sales Return " + returnNumber + " reversed", returnNumber);
+    }
+
+    private CreditVoucher cancel(Long voucherId, String reason, String reversedReturnNumber) {
         if (reason == null || reason.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "A reason is required to cancel a voucher.");
@@ -396,8 +415,14 @@ public class CreditVoucherService {
                 saved.getBranch() != null ? saved.getBranch().getId() : null,
                 null, null, LocalDate.now(), reason);
 
-        postingEngine.createJournalFromCreditVoucherCancellation(
-                saved.getId(), saved.getVoucherNumber(), releasedBalance, LocalDate.now(), saved.getBranch());
+        if (reversedReturnNumber != null) {
+            postingEngine.createJournalFromCreditVoucherReturnReversal(
+                    saved.getId(), saved.getVoucherNumber(), reversedReturnNumber, releasedBalance,
+                    LocalDate.now(), saved.getBranch());
+        } else {
+            postingEngine.createJournalFromCreditVoucherCancellation(
+                    saved.getId(), saved.getVoucherNumber(), releasedBalance, LocalDate.now(), saved.getBranch());
+        }
 
         auditLogService.logDomainEvent("CREDIT_VOUCHER", saved.getVoucherNumber(), "VOUCHER_CANCELLED",
                 String.format("Cancelled by %s. Released balance %s. Reason: %s",
@@ -425,10 +450,44 @@ public class CreditVoucherService {
      * The voucher a return issued, mapped to its response inside the transaction — the response
      * reads the lazy branch, which would fail with "no session" if mapped in the controller.
      */
-    /** {@link #cancel}, mapped to its response inside the transaction for the same reason. */
+    /**
+     * {@link #cancel} from the back office, mapped to its response inside the transaction for the
+     * same reason. Checks the voucher's branch first; the sales-return reversal calls
+     * {@link #cancel} directly, under the return's own branch check.
+     */
     @Transactional
     public CreditVoucherResponse cancelToResponse(Long voucherId, String reason) {
+        assertBranchAccessible(voucherRepository.findById(voucherId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Voucher not found: " + voucherId)));
         return CreditVoucherResponse.from(cancel(voucherId, reason));
+    }
+
+    /** One voucher for the register's preview, branch-scoped. */
+    @Transactional(readOnly = true)
+    public CreditVoucherResponse getResponse(Long voucherId) {
+        CreditVoucher voucher = voucherRepository.findById(voucherId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Voucher not found: " + voucherId));
+        assertBranchAccessible(voucher);
+        return CreditVoucherResponse.from(voucher);
+    }
+
+    /** The back-office register: the branch's vouchers, newest first, searched and paged. */
+    @Transactional(readOnly = true)
+    public com.billbull.backend.util.PageResponse<CreditVoucherResponse> page(int page, int size, String search, String status) {
+        List<CreditVoucher> all = voucherRepository.findAll(org.springframework.data.domain.Sort.by(
+                org.springframework.data.domain.Sort.Direction.DESC, "id"));
+        if (branchAccessService != null) {
+            all = branchAccessService.filterBranchScopedByBranch(all, CreditVoucher::getBranch);
+        }
+        LocalDate today = LocalDate.now();
+        return com.billbull.backend.util.PaginationUtil.paginate(
+                all.stream().map(v -> CreditVoucherResponse.from(v, today)).toList(), page, size, search, status);
+    }
+
+    private void assertBranchAccessible(CreditVoucher voucher) {
+        if (branchAccessService == null) return;
+        branchAccessService.assertTransactionBranchAccessible(
+                voucher.getBranch() != null ? voucher.getBranch().getId() : null, "Credit Voucher");
     }
 
     @Transactional(readOnly = true)
