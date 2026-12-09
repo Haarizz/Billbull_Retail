@@ -41,6 +41,7 @@ const resolveLabelLayout = (template, fields, printerProfile = { dpi: DPI }) => 
         brand: isSmallHeight ? toDots(2.0) : toDots(2.4),
         code: isSmallHeight ? toDots(1.8) : toDots(2.2),
         expiry: isSmallHeight ? toDots(2.0) : toDots(2.4),
+        costCode: isSmallHeight ? toDots(2.0) : toDots(2.4),
         price: isSmallHeight ? toDots(2.8) : toDots(3.6)
     };
 
@@ -50,6 +51,7 @@ const resolveLabelLayout = (template, fields, printerProfile = { dpi: DPI }) => 
         brand: toDots(1.8),
         code: toDots(1.8),
         expiry: toDots(1.8),
+        costCode: toDots(1.8),
         price: toDots(2.4)
     };
 
@@ -138,7 +140,7 @@ const resolveLabelLayout = (template, fields, printerProfile = { dpi: DPI }) => 
     }
 
     // Preserve logical field ordering
-    const order = ['company', 'productName', 'brand', 'code', 'productBarcode', 'batchBarcode', 'expiry', 'price'];
+    const order = ['company', 'productName', 'brand', 'code', 'productBarcode', 'batchBarcode', 'expiry', 'costCode', 'price'];
     const allFields = [...textFields, ...barcodeFields].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 
     allFields.forEach(f => {

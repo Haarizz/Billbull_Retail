@@ -25,7 +25,20 @@ export function buildInvoiceTimeline(invoice, payments = [], auditEvents = []) {
         });
     }
 
-    if (invoice.status) {
+    if (invoice.postedAt) {
+        events.push({ key: 'posted', label: 'Invoice Confirmed & Posted', date: invoice.postedAt, by: invoice.postedBy || null });
+    }
+    if (invoice.cancelledAt) {
+        events.push({
+            key: 'cancelled',
+            label: invoice.cancellationReason ? `Invoice Cancelled — ${invoice.cancellationReason}` : 'Invoice Cancelled',
+            date: invoice.cancelledAt,
+            by: invoice.cancelledBy || null,
+        });
+    }
+
+    // The bare status line only when no stamped step already says it.
+    if (invoice.status && !invoice.postedAt && !invoice.cancelledAt) {
         events.push({
             key: 'status',
             label: `Status: ${invoice.status}`,

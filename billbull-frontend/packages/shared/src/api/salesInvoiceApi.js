@@ -73,12 +73,21 @@ export const getNextInvoiceNumber = async () => {
 // --------------------
 // UPDATE STATUS
 // --------------------
+// Legacy: the backend now accepts only CANCELLED here (with a reason); use cancelSalesInvoice.
 export const updateInvoiceStatus = async (id, status) => {
     const res = await api.put(
         `${BASE_URL}/${id}/status`,
         null,
         { params: { status } }
     );
+    return res.data;
+};
+
+// Cancel an invoice with a required reason (400 without one). A draft is withdrawn; a confirmed
+// invoice has its ledger and delivery note reversed. Refused (409) when it has payments, returns,
+// was sold at the till, invoices an order or delivery note, or its business day is closed.
+export const cancelSalesInvoice = async (id, reason) => {
+    const res = await api.post(`${BASE_URL}/${id}/cancel`, { remarks: reason ?? null });
     return res.data;
 };
 

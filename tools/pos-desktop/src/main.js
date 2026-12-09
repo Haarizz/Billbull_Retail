@@ -7,6 +7,7 @@ const { normalizeServerUrl, isInsecureRemote, posUrl, looksLikePosPage, describe
 const { classifyNavigation, classifyWindowOpen, isOutsideTill, isPermissionAllowed, isSameOrigin, isSignInRedirect } = require('./navigationPolicy');
 const { createSettingsStore } = require('./settingsStore');
 const { createPrintPreview } = require('./printPreview');
+const { hubRequest } = require('./hubClient');
 
 // BillBull POS desktop shell. It loads the tenant's own https://<server>/pos/ page, so the till
 // UI updates with every server deploy and keeps the same origin the print agent and backend
@@ -289,10 +290,20 @@ function registerIpc() {
   handle('pos:retry', () => openTill());
   handle('pos:open-setup', () => showSetup());
 
-  // The till's only call into the app: show a print preview (Electron has none of its own).
+  // The till's two calls into the app: a print preview (Electron has none of its own) and the
+  // shop's store hub (certificate pinned in hubClient).
   ipcMain.handle('pos:print-preview', (event, html) => {
     if (!fromTillPage(event)) throw new Error('Not allowed');
     return printPreview.open(html, { baseUrl: event.senderFrame.url, parent: mainWindow });
+  });
+
+  ipcMain.handle('pos:hub-request', async (event, request) => {
+    if (!fromTillPage(event)) throw new Error('Not allowed');
+    try {
+      return await hubRequest(request || {});
+    } catch (err) {
+      return { error: String(err?.message || err) };
+    }
   });
 }
 

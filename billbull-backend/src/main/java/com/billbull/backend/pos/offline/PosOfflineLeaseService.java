@@ -271,6 +271,31 @@ public class PosOfflineLeaseService {
         return body;
     }
 
+    /** {payload: catalogue JSON, jws: claims {typ, ten, br, sha256(payload), iat}}. */
+    Map<String, Object> signCatalog(Long branchId, Map<String, Object> catalog) {
+        Map<String, Object> shared = new LinkedHashMap<>(catalog);
+        // The default salesperson belongs to whoever downloaded it; a shared copy must not carry it.
+        if (shared.get("salespersons") instanceof Map<?, ?> roster) {
+            Map<Object, Object> copy = new LinkedHashMap<>(roster);
+            copy.put("defaultEmployeeId", null);
+            shared.put("salespersons", copy);
+        }
+        String payload;
+        try {
+            payload = mapper.writeValueAsString(shared);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+        var signing = keyStore.current();
+        ObjectNode claims = mapper.createObjectNode();
+        claims.put("typ", "bb.pos.offline.catalog");
+        claims.put("ten", signing.tenant());
+        claims.put("br", branchId);
+        claims.put("sha256", PosOfflineCrypto.sha256Hex(payload.getBytes(StandardCharsets.UTF_8)));
+        claims.put("iat", repo.dbNow().getEpochSecond());
+        return Map.of("payload", payload, "jws", signJws(claims, signing));
+    }
+
     static String signJws(JsonNode claims, PosOfflineSigningKeyStore.Loaded signing) {
         String header = "{\"alg\":\"ES256\",\"kid\":\"" + signing.keyId() + "\",\"typ\":\"JWT\"}";
         String input = PosOfflineCrypto.base64Url(header.getBytes(StandardCharsets.UTF_8)) + "."

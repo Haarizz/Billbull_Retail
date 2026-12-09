@@ -103,7 +103,9 @@ public record DocumentShareSummary(
         SalesOrderStatus status = so.getStatus();
         String label;
         String tone;
-        if (status == null || status == SalesOrderStatus.DRAFT) {
+        if (status == SalesOrderStatus.CANCELLED) {
+            label = "Cancelled"; tone = NEUTRAL;
+        } else if (status == null || status == SalesOrderStatus.DRAFT) {
             label = "Draft"; tone = NEUTRAL;
         } else if (status == SalesOrderStatus.DELIVERED || status == SalesOrderStatus.INVOICED) {
             label = humanize(status.name()); tone = SUCCESS;

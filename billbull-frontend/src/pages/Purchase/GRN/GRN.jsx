@@ -91,6 +91,7 @@ import ItemAddOnsModal from '../../../components/ItemAddOnsModal';
 import StockAvailabilityModal from '../../../components/StockAvailabilityModal';
 import SerialEntryModal from '../../../components/purchase/SerialEntryModal';
 import BatchLotEntryModal from '../../../components/purchase/BatchLotEntryModal';
+import VendorQuickFacts from '../../../components/purchase/VendorQuickFacts';
 import { useCompany } from '@billbull/shared/context/CompanyContext';
 
 // SHORTCUTS HOOK
@@ -170,6 +171,7 @@ const getStatusColor = (status) => {
 
 // --- LIST VIEW ---
 const GRNListView = ({ data, onView, onEdit, onDelete, onPost, onPrint, onDownload, onProceedToInvoice, activeFilter, setActiveFilter, dateRange, setDateRange, currencyLabel, currentPage, pageSize, totalElements, isLoading = false }) => {
+  const navigate = useNavigate();
   const filteredData = data.filter(item => {
     if (activeFilter === "All GRNs") return true;
     if (activeFilter === "QC Pending") return item.status === GRN_STATUS.QC_PENDING;
@@ -322,6 +324,17 @@ const GRNListView = ({ data, onView, onEdit, onDelete, onPost, onPrint, onDownlo
                           className="p-1.5 bg-blue-50 hover:bg-blue-100 rounded text-blue-600 hover:text-blue-700 flex items-center gap-1 font-medium text-[10px]"
                         >
                           <FileText className="h-3 w-3" /> Invoice
+                        </button>
+                      )}
+
+                      {/* Return goods from a posted GRN to the vendor (Goods Return Voucher) */}
+                      {row.status === GRN_STATUS.POSTED && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); navigate("/purchases/grv", { state: { fromGrn: { id: row.id } } }); }}
+                          title="Return goods to vendor (GRV)"
+                          className="p-1.5 bg-rose-50 hover:bg-rose-100 rounded text-rose-600 hover:text-rose-700 flex items-center gap-1 font-medium text-[10px]"
+                        >
+                          <ArrowRightLeft className="h-3 w-3" /> GRV
                         </button>
                       )}
 
@@ -595,8 +608,11 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
     status: GRN_STATUS.DRAFT,
     receivedBy: '',
     checkedBy: '',
-    packageCount: ''
+    packageCount: '',
+    logistics: {}
   });
+  const setLogisticsField = (key, value) =>
+    setFormData(prev => ({ ...prev, logistics: { ...(prev.logistics || {}), [key]: value } }));
 
   const [isVendorSearchOpen, setIsVendorSearchOpen] = useState(false);
 
@@ -954,6 +970,8 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
         ? initialData.docRef
         : initialData.lpo || "",
       vendor: initialData.vendor,
+      // Keep the stored vendor id: without it a re-save of a loaded GRN cleared vendor_id.
+      vendorId: initialData.vendorId ?? '',
       warehouse: initialData.warehouse,
       warehouseId: initialData.warehouseId,
       zoneId: initialData.zoneId,
@@ -962,7 +980,8 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
       status: initialData.status, // No qcStatus or posted
       receivedBy: initialData.receivedBy || '',
       checkedBy: initialData.checkedBy || '',
-      packageCount: initialData.packageCount ?? ''
+      packageCount: initialData.packageCount ?? '',
+      logistics: initialData.logistics || {}
     });
 
     // Load Cascading Locations
@@ -1585,268 +1604,243 @@ const EditorView = ({ initialData, onSaveDraft, onSubmitQC, onPost, onPrint, grn
         items={items}
       />
 
-      {/* --- DOCUMENT META BAR (Quotation-style single-row header) --- */}
-      <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 shadow-sm">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-bold text-slate-400 uppercase">Status</span>
-            {getWorkflowBadge()}
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-bold text-slate-400 uppercase whitespace-nowrap">GRN No</span>
-            <input type="text" value={formData.grnNo} readOnly placeholder="Auto-generated" className="w-36 text-xs bg-slate-50 border border-slate-200 rounded px-2 py-1.5 text-slate-500 font-mono" />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-bold text-slate-400 uppercase whitespace-nowrap">GRN Date</span>
-            <input type="date" value={formData.date} disabled={isLocked} onChange={(e) => setFormData({ ...formData, date: e.target.value })} className="w-36 text-xs border border-slate-200 rounded px-2 py-1.5 text-slate-600" />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-bold text-slate-400 uppercase whitespace-nowrap">GRN Type</span>
-            <div className="relative">
-              <select
-                value={grnType}
-                onChange={handleGrnTypeChange}
-                disabled={isLocked}
-                className="w-36 text-xs border border-slate-200 rounded px-2 py-1.5 bg-white text-slate-700 appearance-none pr-6"
-              >
-                <option value="Against LPO">Against LPO</option>
-                <option value="Direct GRN">Direct Purchase</option>
-              </select>
-              <ChevronDown className="absolute right-2 top-2.5 h-3 w-3 text-slate-400 pointer-events-none" />
-            </div>
+      {/* --- HEADER: Vendor (1/3) + GRN Information (2/3) in one card, matching the LPO editor --- */}
+      <div className="bg-white border border-slate-200 rounded-lg shadow-sm">
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
+          {/* Vendor */}
+          <div className="p-4 space-y-3">
+            {(() => {
+              const canPickVendor = (grnType === "Direct GRN" || grnType === "Direct Return" || !formData.vendorId) && !isLocked;
+              const vendorRecord = selectedVendorDetails || findVendorRecord(vendors, formData.vendorId, formData.vendor);
+              return (
+                <>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <User className="h-4 w-4 text-slate-400" />
+                      <h3 className="font-semibold text-sm text-slate-700">Vendor</h3>
+                    </div>
+                    {formData.vendor && canPickVendor && (
+                      <button
+                        type="button"
+                        onClick={() => setIsVendorSearchOpen(true)}
+                        className="text-xs font-medium text-slate-500 hover:text-slate-800 flex items-center gap-1"
+                      >
+                        <Search className="h-3 w-3" /> Change
+                      </button>
+                    )}
+                  </div>
+                  {formData.vendor ? (
+                    <div className="bg-slate-50 border border-slate-200 rounded-md p-3">
+                      <div className="font-bold text-slate-800 text-sm truncate" title={formData.vendor}>{formData.vendor}</div>
+                      <VendorQuickFacts
+                        vendor={vendorRecord}
+                        include={['code', 'contact', 'phone', 'email', 'terms', 'currency', 'trn']}
+                        className="mt-2 pt-2 border-t border-slate-200"
+                      />
+                    </div>
+                  ) : canPickVendor ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsVendorSearchOpen(true)}
+                      className="w-full h-9 flex items-center justify-between px-3 border border-slate-200 rounded-md text-sm bg-white hover:bg-slate-50 transition-colors"
+                    >
+                      <span className="text-slate-400">Select Vendor...</span>
+                      <Search className="h-4 w-4 text-slate-400" />
+                    </button>
+                  ) : (
+                    <div className="text-xs text-slate-400 italic py-2">Select an LPO to load the vendor</div>
+                  )}
+                </>
+              );
+            })()}
+
+            <VendorSelector
+              isOpen={isVendorSearchOpen}
+              onClose={() => setIsVendorSearchOpen(false)}
+              onSelect={(v) => {
+                setFormData(prev => ({
+                  ...prev,
+                  vendorId: v?.id || v?.code || '',
+                  vendor: v?.name || ''
+                }));
+                setSelectedVendorDetails(v);
+              }}
+              vendors={vendors}
+              selectedCode={formData.vendorId || ''}
+            />
           </div>
 
-          {grnType === "Against LPO" && (
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-bold text-slate-400 uppercase whitespace-nowrap">LPO No</span>
-              <div className="relative w-48">
-                <SearchableDropdown
-                  options={lpoList
-                    .filter(lpo => ['APPROVED', 'SENT_TO_VENDOR', 'PARTIALLY_RECEIVED'].includes(lpo.status))
-                    .map(lpo => ({
-                      value: lpo.lpoNumber || lpo.id,
-                      label: `${lpo.lpoNumber || lpo.id} - ${lpo.vendorName || lpo.vendor || "Vendor"}`
-                    }))}
-                  value={formData.lpo}
-                  onChange={handleLpoChange}
-                  placeholder="Select LPO"
+          {/* GRN Information */}
+          <div className="p-4 space-y-3 lg:col-span-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Truck className="h-4 w-4 text-slate-400" />
+                <h3 className="font-semibold text-sm text-slate-700">GRN Information</h3>
+              </div>
+              {getWorkflowBadge()}
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3">
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">GRN No</label>
+                <input type="text" value={formData.grnNo || ''} readOnly placeholder="Auto-generated" className="w-full h-9 text-sm bg-slate-50 border border-slate-200 rounded-md px-2 text-slate-500 font-mono" />
+              </div>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">GRN Date</label>
+                <input type="date" value={formData.date} disabled={isLocked} onChange={(e) => setFormData(prev => ({ ...prev, date: e.target.value }))} className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500" />
+              </div>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">GRN Type</label>
+                <div className="relative">
+                  <select
+                    value={grnType}
+                    onChange={handleGrnTypeChange}
+                    disabled={isLocked}
+                    className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 bg-white text-slate-700 appearance-none pr-7 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
+                  >
+                    <option value="Against LPO">Against LPO</option>
+                    <option value="Direct GRN">Direct Purchase</option>
+                  </select>
+                  <ChevronDown className="absolute right-2 top-3 h-3 w-3 text-slate-400 pointer-events-none" />
+                </div>
+              </div>
+              <div className="min-w-0">
+                {grnType === "Against LPO" ? (
+                  <>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">LPO No</label>
+                    <SearchableDropdown
+                      options={lpoList
+                        .filter(lpo => ['APPROVED', 'SENT_TO_VENDOR', 'PARTIALLY_RECEIVED'].includes(lpo.status))
+                        .map(lpo => ({
+                          value: lpo.lpoNumber || lpo.id,
+                          label: `${lpo.lpoNumber || lpo.id} - ${lpo.vendorName || lpo.vendor || "Vendor"}`
+                        }))}
+                      value={formData.lpo}
+                      onChange={handleLpoChange}
+                      placeholder="Select LPO"
+                      disabled={isLocked}
+                      className="w-full"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Packages Count</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={formData.packageCount ?? ''}
+                      onChange={(e) => setFormData(prev => ({ ...prev, packageCount: e.target.value }))}
+                      disabled={isLocked}
+                      className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
+                      placeholder="0"
+                    />
+                  </>
+                )}
+              </div>
+              <div className="col-span-2 min-w-0">
+                <label className="text-xs font-medium mb-1 flex items-center gap-1 min-w-0">
+                  <span className={locationError ? 'text-red-600' : 'text-slate-500'}>Delivery Location</span>
+                  {locationError && <span className="text-red-500">*</span>}
+                  {!formData.binId && !locationError && receivingLocationHint(locationMode) && (
+                    <span className="text-slate-400 font-normal truncate">{receivingLocationHint(locationMode)}</span>
+                  )}
+                </label>
+                <LocationSelector
+                  value={{
+                    warehouseId: formData.warehouseId,
+                    warehouseName: formData.warehouse,
+                    zoneId: formData.zoneId,
+                    locatorId: formData.locatorId,
+                    binId: formData.binId
+                  }}
+                  onChange={handleLocationChange}
                   disabled={isLocked}
+                  className="w-full"
+                  error={locationError}
                 />
               </div>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Received By</label>
+                <input
+                  type="text"
+                  value={formData.receivedBy || ''}
+                  onChange={(e) => setFormData(prev => ({ ...prev, receivedBy: e.target.value }))}
+                  disabled={isLocked}
+                  className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
+                  placeholder="Receiver name"
+                />
+              </div>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-slate-500 mb-1">Checked By</label>
+                <input
+                  type="text"
+                  value={formData.checkedBy || ''}
+                  onChange={(e) => setFormData(prev => ({ ...prev, checkedBy: e.target.value }))}
+                  disabled={isLocked}
+                  className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
+                  placeholder="Checker name"
+                />
+              </div>
+              {grnType === "Against LPO" && (
+                <div className="min-w-0">
+                  <label className="block text-xs font-medium text-slate-500 mb-1">Packages Count</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formData.packageCount ?? ''}
+                    onChange={(e) => setFormData(prev => ({ ...prev, packageCount: e.target.value }))}
+                    disabled={isLocked}
+                    className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
+                    placeholder="0"
+                  />
+                </div>
+              )}
             </div>
-          )}
-
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-bold text-slate-400 uppercase whitespace-nowrap">Warehouse</span>
-            <span className="text-xs font-medium text-slate-700">{formData.warehouse || '—'}</span>
           </div>
         </div>
       </div>
 
-      {/* --- INFO CARD ROW: Vendor (left) + Receiving/Logistics (right), Quotation Customer/Shipping pattern --- */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-
-        {/* Vendor Card */}
-        <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-4">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <User className="h-4 w-4 text-slate-400" />
-              <h3 className="font-semibold text-sm text-slate-700">Vendor</h3>
-            </div>
-            {selectedVendorDetails && (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-100">Selected</span>
-            )}
-          </div>
-
-          {(grnType === "Direct GRN" || grnType === "Direct Return" || !formData.vendorId) ? (
-            formData.vendor ? (
-              <div className={`bg-slate-50 border border-slate-200 rounded-md p-3 relative group ${isLocked ? 'opacity-70 pointer-events-none' : ''}`}>
-                <button
-                  onClick={() => !isLocked && setIsVendorSearchOpen(true)}
-                  disabled={isLocked}
-                  className="absolute top-2 right-2 p-1.5 opacity-0 group-hover:opacity-100 hover:bg-slate-200 rounded-md transition-all text-slate-500"
-                  title="Change Vendor"
-                >
-                  <Search className="h-4 w-4" />
-                </button>
-                <div className="font-bold text-slate-800 text-sm mb-1">{formData.vendor}</div>
-              </div>
-            ) : (
-              <button
-                onClick={() => !isLocked && setIsVendorSearchOpen(true)}
-                disabled={isLocked}
-                className={`w-full flex items-center justify-between px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white hover:bg-slate-50 transition-colors ${isLocked ? 'opacity-50 pointer-events-none' : ''}`}
-              >
-                <span className="text-slate-400">Select Vendor...</span>
-                <Search className="h-4 w-4 text-slate-400" />
-              </button>
-            )
-          ) : (
-            <div className="font-bold text-slate-800 text-sm mb-1">{formData.vendor || <span className="text-slate-400 font-normal">Select an LPO to load vendor</span>}</div>
-          )}
-
-          <VendorSelector
-            isOpen={isVendorSearchOpen}
-            onClose={() => setIsVendorSearchOpen(false)}
-            onSelect={(v) => {
-              setFormData(prev => ({
-                ...prev,
-                vendorId: v?.id || v?.code || '',
-                vendor: v?.name || ''
-              }));
-              setSelectedVendorDetails(v);
-            }}
-            vendors={vendors}
-            selectedCode={formData.vendorId || ''}
-          />
-
-          <div className="bg-slate-50/50 rounded p-3 text-xs border border-slate-100 space-y-2 mt-3">
-            {selectedVendorDetails ? (
-              <>
-                <div className="flex justify-between text-slate-500">
-                  <span>Vendor Code</span>
-                  <span className="font-medium text-slate-700">{selectedVendorDetails.code || selectedVendorDetails.vendorCode || "N/A"}</span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                  <span>Contact</span>
-                  <span className="font-medium text-slate-700">{selectedVendorDetails.contactPerson || selectedVendorDetails.contact || "N/A"}</span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                  <span>Phone</span>
-                  <span className="font-medium text-slate-700">{selectedVendorDetails.phone || selectedVendorDetails.telephone || "N/A"}</span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                  <span>Email</span>
-                  <span className="font-medium text-slate-700">{selectedVendorDetails.email || "N/A"}</span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                  <span>Payment Terms</span>
-                  <span className="font-medium text-slate-700">{selectedVendorDetails.paymentTerms || "Net 30"}</span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                  <span>Currency</span>
-                  <span className="font-medium text-slate-700">{selectedVendorDetails.currency || "AED"}</span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                  <span>TRN</span>
-                  <span className="font-mono text-[10px]">{selectedVendorDetails.taxNumber || selectedVendorDetails.trn || "N/A"}</span>
-                </div>
-              </>
-            ) : (
-              <div className="text-xs text-slate-400 italic text-center py-2">
-                Select an LPO or Vendor to see details
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 mt-3">
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Vendor Delivery Note</label>
-              <input type="text" placeholder="e.g. DN-00001" disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700" />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Vendor Invoice No</label>
-              <input type="text" placeholder="e.g. INV-00001" disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700" />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Shipment / Container No</label>
-              <input type="text" placeholder="e.g. SHIP-00001" disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700" />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Packing List No</label>
-              <input type="text" placeholder="e.g. PL-00001" disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700" />
-            </div>
-          </div>
+      {/* --- Vendor documents & logistics references (saved with the GRN, V168) --- */}
+      <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <FileText className="h-4 w-4 text-slate-400" />
+          <h3 className="font-semibold text-sm text-slate-700">Vendor Documents &amp; Logistics</h3>
         </div>
-
-        {/* Receiving / Logistics Card */}
-        <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-4">
-          <div className="flex items-center gap-2 mb-3">
-            <Truck className="h-4 w-4 text-slate-400" />
-            <h3 className="font-semibold text-sm text-slate-700">Receiving &amp; Logistics</h3>
-          </div>
-
-          <div className="mb-3">
-            <label className="text-[10px] mb-1 flex items-center gap-1">
-              <span className={locationError ? 'text-red-600' : 'text-slate-500'}>Delivery Location</span>
-              {locationError && <span className="text-red-500">*</span>}
-              {!formData.binId && !locationError && receivingLocationHint(locationMode) && (
-                <span className="text-slate-400 font-normal">{receivingLocationHint(locationMode)}</span>
-              )}
-            </label>
-            <LocationSelector
-              value={{
-                warehouseId: formData.warehouseId,
-                warehouseName: formData.warehouse,
-                zoneId: formData.zoneId,
-                locatorId: formData.locatorId,
-                binId: formData.binId
-              }}
-              onChange={handleLocationChange}
+        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-5 gap-x-4 gap-y-3">
+          {[
+            ['vendorDeliveryNote', 'Vendor Delivery Note', 'e.g. DN-00001', 100],
+            ['vendorInvoiceNo', 'Vendor Invoice No', 'e.g. INV-00001', 100],
+            ['shipmentNo', 'Shipment / Container No', 'e.g. SHIP-00001', 100],
+            ['packingListNo', 'Packing List No', 'e.g. PL-00001', 100],
+            ['deliveryMode', 'Delivery Mode', 'e.g. Supplier Delivery', 100],
+            ['vehicleNo', 'Vehicle No', 'e.g. DXB-12345', 50],
+            ['driverName', 'Driver Name', 'Driver name', 150],
+            ['gateEntryNo', 'Gate Entry No', 'e.g. GE-001', 100],
+            ['dockNo', 'Dock No', 'e.g. DOCK-1', 50],
+          ].map(([key, label, placeholder, maxLength]) => (
+            <div key={key} className="min-w-0">
+              <label className="block text-xs font-medium text-slate-500 mb-1">{label}</label>
+              <input
+                type="text"
+                value={formData.logistics?.[key] || ''}
+                onChange={(e) => setLogisticsField(key, e.target.value)}
+                maxLength={maxLength}
+                placeholder={placeholder}
+                disabled={isLocked}
+                className="w-full h-9 text-sm border border-slate-200 rounded-md px-2 text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
+              />
+            </div>
+          ))}
+          <div className="col-span-2 md:col-span-4 xl:col-span-5 min-w-0">
+            <label className="block text-xs font-medium text-slate-500 mb-1">Additional Notes</label>
+            <textarea
+              value={formData.logistics?.notes || ''}
+              onChange={(e) => setLogisticsField('notes', e.target.value)}
+              maxLength={1000}
               disabled={isLocked}
-              className="w-full"
-              error={locationError}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Received By</label>
-              <input
-                type="text"
-                value={formData.receivedBy || ''}
-                onChange={(e) => setFormData(prev => ({ ...prev, receivedBy: e.target.value }))}
-                disabled={isLocked}
-                className="w-full text-xs border border-slate-200 rounded p-1.5 bg-white text-slate-700"
-                placeholder="Receiver Name"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Checked By</label>
-              <input
-                type="text"
-                value={formData.checkedBy || ''}
-                onChange={(e) => setFormData(prev => ({ ...prev, checkedBy: e.target.value }))}
-                disabled={isLocked}
-                className="w-full text-xs border border-slate-200 rounded p-1.5 bg-white text-slate-700"
-                placeholder="Checker Name"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Delivery Mode</label>
-              <input type="text" placeholder="e.g. Supplier Delivery" disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700" />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Packages Count</label>
-              <input
-                type="number"
-                value={formData.packageCount ?? ''}
-                onChange={(e) => setFormData(prev => ({ ...prev, packageCount: e.target.value }))}
-                disabled={isLocked}
-                className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700"
-                placeholder="0"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Vehicle No</label>
-              <input type="text" placeholder="e.g. DXB-12345" disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700" />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Driver Name</label>
-              <input type="text" placeholder="Driver name" disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700" />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Gate Entry No</label>
-              <input type="text" placeholder="e.g. GE-001" disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700" />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-500 mb-1 block">Dock No</label>
-              <input type="text" placeholder="e.g. DOCK-1" disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 text-slate-700" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <label className="text-[10px] text-slate-500 mb-1 block">Additional Notes</label>
-            <textarea disabled={isLocked} className="w-full text-xs border border-slate-200 rounded p-1.5 h-12 text-slate-700 resize-none" placeholder="Unloading instructions, special notes..."></textarea>
+              rows={2}
+              className="w-full text-sm border border-slate-200 rounded-md p-2 text-slate-700 resize-none focus:outline-none focus:ring-1 focus:ring-[#F5C742] disabled:bg-slate-50 disabled:text-slate-500"
+              placeholder="Unloading instructions, special notes..."
+            ></textarea>
           </div>
         </div>
       </div>
@@ -2480,6 +2474,14 @@ const GRN = () => {
   // Transaction Preview (read-only) — selected GRN id + switcher search.
   const [previewGrnId, setPreviewGrnId] = useState(null);
   const [previewSearch, setPreviewSearch] = useState('');
+  // Vendor records for the preview's Vendor Information card (code/phone/email/TRN).
+  const [previewVendors, setPreviewVendors] = useState([]);
+  const previewVendorsLoaded = useRef(false);
+  useEffect(() => {
+    if (activeNavTab !== 'preview' || previewVendorsLoaded.current) return;
+    previewVendorsLoaded.current = true;
+    getVendors().then((data) => setPreviewVendors(Array.isArray(data) ? data : [])).catch(() => {});
+  }, [activeNavTab]);
   const [grns, setGrns] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   // Client-side pagination over filtered list (status filter is rich on this page).
@@ -2579,6 +2581,7 @@ const GRN = () => {
       packages: formData.packageCount ? Number(formData.packageCount) : items.length,
       receivedBy: formData.receivedBy || null,
       checkedBy: formData.checkedBy || null,
+      logistics: formData.logistics || {},
       items: items.map(i => ({
         productId: i.productId,
         code: i.code,
@@ -2717,9 +2720,10 @@ const GRN = () => {
       setCurrentGrnData(saved);
 
       await submitGrnForQc(saved.id);
-      alert("GRN Submitted for QC successfully!");
+      toast.success(`${saved.grnNo || 'GRN'} submitted for QC.`);
       await fetchGrns();
-      setActiveNavTab("qc"); // Switch to QC tab
+      // Show the submitted GRN in the read-only Transaction Preview
+      openGrnPreview(saved);
     } catch (error) {
       console.error("Submit QC Failed:", error);
       alert(`Failed to submit for QC: ${error.response?.data?.message || error.message || "Unknown error"}`);
@@ -2730,16 +2734,18 @@ const GRN = () => {
     try {
       // FIX 4: Backend must update status to QC_COMPLETED upon approval
       await approveGrnQc(item.id);
-      alert(`QC Approved for ${item.id}. You can now Post the GRN.`);
+      alert(`QC Approved for ${item.idDisplay || item.id}. You can now Post the GRN.`);
       await fetchGrns();
     } catch (error) {
       console.error("Error approving QC", error);
+      alert(`Failed to approve QC: ${error?.response?.data?.message || error?.message || "Unknown error"}`);
     }
   };
 
   const handlePost = async (grnId) => {
     // Accept optional grnId (from list view quick-post); ignore synthetic events
-    const id = (typeof grnId === 'number' ? grnId : null) || currentGrnData?.id;
+    const fromList = typeof grnId === 'number';
+    const id = (fromList ? grnId : null) || currentGrnData?.id;
     if (!id) {
       alert("No GRN selected to post.");
       return;
@@ -2747,9 +2753,11 @@ const GRN = () => {
 
     try {
       await postGrn(id);
-      alert("GRN posted successfully! Stock has been added to the warehouse.");
+      toast.success("GRN posted. Stock has been added to the warehouse.");
       await fetchGrns();
-      setActiveNavTab("list");
+      // Posted from the editor: show it in the Transaction Preview; a list quick-post stays on the list.
+      if (fromList) setActiveNavTab("list");
+      else openGrnPreview({ id });
     } catch (error) {
       const msg = error?.response?.data?.message || error?.message || "Unknown error";
       alert(`Failed to post GRN: ${msg}`);
@@ -2861,7 +2869,7 @@ const GRN = () => {
       const printData = buildGrnPrintData(fullGrn, fullVendor, company);
       const grnBranchId = fullGrn?.branchId ?? grn?.branchId ?? activeBranch?.id;
       const html = await generatePrintHtmlAsync(defaultTemplate, printData, { companyProfile: company, billBullLogo });
-      await downloadPdfViaServer(html, fullGrn?.grnNumber || grn?.grnNumber || 'GRN');
+      await downloadPdfViaServer(html, fullGrn?.grnNo || fullGrn?.grnNumber || grn?.idDisplay || grn?.grnNumber || 'GRN');
     } catch (error) {
       console.error("Error downloading GRN:", error);
       toast.error('Failed to generate download');
@@ -2955,12 +2963,16 @@ const GRN = () => {
           listLoading={isLoading}
           searchTerm={previewSearch}
           onSearchChange={setPreviewSearch}
-          vendorsList={[]}
+          vendorsList={previewVendors}
           grnCurrency={currencyLabel}
           isPrinting={false}
           onBack={() => setActiveNavTab('list')}
           onEdit={(grn) => handleEdit(grn)}
           onPrint={(grn) => handlePrint(grn)}
+          onDownload={(grn) => handleDownload(grn)}
+          onCreateInvoice={(grn) => handleProceedToInvoice(grn.id)}
+          onOpenLpo={(lpoNumber) => navigate('/purchases/lpo', { state: { lpoNumber } })}
+          onChanged={fetchGrns}
         />;
       case 'returns': return <ReturnsView />;
       // case 'putaway': return <PutawayView />;

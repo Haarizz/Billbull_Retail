@@ -90,6 +90,9 @@ public interface PaymentVoucherRepository extends JpaRepository<PaymentVoucher, 
 
     java.util.List<PaymentVoucher> findByLpoIdOrderByPaymentDateDesc(Long lpoId);
 
+    /** Vouchers paying one purchase invoice, newest first (Purchase Invoice preview's payment history). */
+    java.util.List<PaymentVoucher> findByInvoiceIdOrderByPaymentDateDescIdDesc(Long invoiceId);
+
     /** QA-018: batch lookup used by StatementService to populate description/reference. */
     java.util.List<PaymentVoucher> findByVoucherNumberIn(java.util.List<String> voucherNumbers);
 

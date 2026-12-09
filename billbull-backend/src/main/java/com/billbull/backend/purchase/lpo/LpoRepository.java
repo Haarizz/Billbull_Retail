@@ -73,11 +73,25 @@ public interface LpoRepository extends JpaRepository<Lpo, Long> {
             @Param("vendor") String vendor,
             Pageable pageable);
 
+    /**
+     * Per-status counts using the same search/date/vendor filters as {@link #searchPage},
+     * so the LPO summary cards always agree with the list underneath them.
+     * Pass {@code ""} / {@code null} for a filter that is not set.
+     */
     @Query("SELECT l.status, COUNT(l) FROM Lpo l WHERE "
             + "(:allBranches = true OR l.branchId IS NULL OR l.branchId IN :branchIds) "
+            + "AND (:search = '' OR LOWER(l.lpoNumber) LIKE CONCAT('%', :search, '%') "
+            + "OR LOWER(l.vendorName) LIKE CONCAT('%', :search, '%')) "
+            + "AND (CAST(:dateFrom AS date) IS NULL OR l.lpoDate >= :dateFrom) "
+            + "AND (CAST(:dateTo AS date) IS NULL OR l.lpoDate <= :dateTo) "
+            + "AND (:vendor = '' OR l.vendorName = :vendor OR l.vendorCode = :vendor) "
             + "GROUP BY l.status")
     List<Object[]> countByStatusScoped(@Param("allBranches") boolean allBranches,
-            @Param("branchIds") Collection<Long> branchIds);
+            @Param("branchIds") Collection<Long> branchIds,
+            @Param("search") String search,
+            @Param("dateFrom") java.time.LocalDate dateFrom,
+            @Param("dateTo") java.time.LocalDate dateTo,
+            @Param("vendor") String vendor);
 
     /**
      * Dashboard "Open LPOs": every LPO still in the purchase pipeline — anything not

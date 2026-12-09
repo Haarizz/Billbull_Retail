@@ -46,6 +46,8 @@ import { getCompanyProfile } from '@billbull/shared/api/companyProfileApi';
 import { getBranchTaxSummary } from '../../../api/taxApi';
 import { resolveLineTaxRate, computeLineTaxTotals, VAT_MODES } from '@billbull/shared/utils/vatMath';
 import ProductHomeBinsCard from './ProductHomeBinsCard';
+import QuickAddProductModal from '@billbull/shared/components/inventory/QuickAddProductModal';
+import LocationSelector from '../../../components/common/LocationSelector';
 
 // ==========================================
 // 1. CONFIGURATION
@@ -2362,6 +2364,7 @@ const Products = () => {
   const [viewBarcodesProduct, setViewBarcodesProduct] = useState(null);
 
   const [importModal, setImportModal] = useState({ fileName: null, status: 'loading', message: '', progress: null });
+  const [showQuickCreate, setShowQuickCreate] = useState(false);
   const closeImportModal = () => setImportModal(m => ({ ...m, fileName: null }));
 
   const [searchTerm, setSearchTerm] = useState("");
@@ -2839,6 +2842,9 @@ const Products = () => {
           <p className="text-sm md:text-base text-slate-500">Complete product catalog with inventory, pricing, and multi-branch control</p>
         </div>
         <div className="flex items-center gap-2">
+          <button onClick={() => setShowQuickCreate(true)} className="inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium h-9 px-4 py-2 border border-[#F5C742] bg-[#FFF8E7] hover:bg-[#FDE6A9] text-slate-900 shadow-sm transition-colors">
+            <Sparkles className="h-4 w-4 text-[#C99A12]" /> Quick Create
+          </button>
           <button onClick={() => setCurrentView('add')} className="inline-flex items-center justify-center gap-2 rounded-md text-sm font-medium h-9 px-4 py-2 bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 shadow-sm transition-colors">
             <Plus className="h-4 w-4" /> Add New Product
           </button>
@@ -3176,6 +3182,24 @@ const Products = () => {
         )
       }
 
+      {/* Quick Create — essentials only; the rest is completed later in the full form. */}
+      <QuickAddProductModal
+        isOpen={showQuickCreate}
+        allowAddAnother
+        // Opening stock posts a stock movement, so it is offered only to users who can approve a
+        // Stock Take (the backend enforces the same permission on inventory.stock).
+        LocationPicker={canApprove('inventory.stock') ? LocationSelector : null}
+        onClose={() => setShowQuickCreate(false)}
+        onCreated={(_res, { addAnother } = {}) => {
+          if (!addAnother) setShowQuickCreate(false);
+          fetchProducts(0, debouncedSearch);
+        }}
+        useExistingLabel="Open existing"
+        onUseExisting={(dup) => {
+          setShowQuickCreate(false);
+          handleEdit({ id: dup.id });
+        }}
+      />
 
     </div >
   );

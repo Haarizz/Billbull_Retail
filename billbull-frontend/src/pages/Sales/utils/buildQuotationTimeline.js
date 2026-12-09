@@ -34,7 +34,20 @@ export function buildQuotationTimeline(qtn, revisions = []) {
         });
     });
 
-    if (qtn.status) {
+    // Approval workflow stamps (V170). Older quotations have none and fall back to
+    // the bare status line below.
+    if (qtn.submittedAt) {
+        events.push({ key: 'submitted', label: 'Submitted for approval', date: qtn.submittedAt, by: qtn.submittedBy || null });
+    }
+    if (qtn.approvedAt) {
+        events.push({ key: 'approved', label: 'Approved', date: qtn.approvedAt, by: qtn.approvedBy || null, remarks: qtn.approvalRemarks || null });
+    }
+    if (qtn.rejectedAt) {
+        events.push({ key: 'rejected', label: 'Rejected', date: qtn.rejectedAt, by: qtn.rejectedBy || null, remarks: qtn.rejectionReason || null, tone: 'red' });
+    }
+
+    const stamped = Boolean(qtn.submittedAt || qtn.approvedAt || qtn.rejectedAt);
+    if (qtn.status && !stamped) {
         events.push({
             key: 'status',
             label: `Status: ${qtn.status}`,

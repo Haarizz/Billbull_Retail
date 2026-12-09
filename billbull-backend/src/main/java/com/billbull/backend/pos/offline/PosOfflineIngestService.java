@@ -112,21 +112,39 @@ public class PosOfflineIngestService {
     }
 
     Result receiveAndPost(JsonNode record, String signature) {
-        Result received = tx.execute(status -> receive(record, signature));
+        Result received = tx.execute(status -> receive(record, signature, null, PosOfflineLeaseService.currentUser()));
         if (received == null || !"RECEIVED".equals(received.status()) && !"BLOCKED".equals(received.status())) {
             return received;
         }
         return post(UUID.fromString(received.recordId()));
     }
 
+    /**
+     * A store hub's copy of a till's record: the receive step only, so nothing is ever posted here.
+     * The hub is bound to one branch; a record claiming another is refused for good.
+     */
+    Result deposit(JsonNode record, String signature, Long hubBranchId, String depositor) {
+        try {
+            if (record.path("br").asLong(-1) != hubBranchId) {
+                return reject(record, depositor, "WRONG_BRANCH", "This hub may only deposit its own branch's sales.");
+            }
+            return tx.execute(status -> receive(record, signature, hubBranchId, depositor));
+        } catch (RuntimeException ex) {
+            log.error("Store hub deposit failed unexpectedly", ex);
+            return new Result(record.path("rid").asText(null), null, "RETRY", "SERVER_ERROR",
+                    ex.getClass().getSimpleName(), null, null);
+        }
+    }
+
     // ------------------------------------------------------------------ receive
 
-    private Result receive(JsonNode r, String signature) {
+    /** {@code branchContext} null means the signed-in user's branch for this request. */
+    private Result receive(JsonNode r, String signature, Long branchContext, String receivedBy) {
         String rid = r.path("rid").asText(null);
         Long seqForAnswer = r.path("seq").canConvertToLong() ? r.path("seq").asLong() : null;
         if (!r.isObject() || !RECORD_TYPE.equals(r.path("typ").asText()) || r.path("v").asInt() != RECORD_VERSION
                 || rid == null || signature == null) {
-            return reject(r, "RECORD_INVALID", "Not a version " + RECORD_VERSION + " offline sale record.");
+            return reject(r, receivedBy, "RECORD_INVALID", "Not a version " + RECORD_VERSION + " offline sale record.");
         }
         byte[] canonical;
         UUID recordId, leaseId, keyId;
@@ -136,12 +154,12 @@ public class PosOfflineIngestService {
             leaseId = UUID.fromString(r.path("lid").asText());
             keyId = UUID.fromString(r.path("kid").asText());
         } catch (IllegalArgumentException e) {
-            return reject(r, "RECORD_INVALID", e.getMessage());
+            return reject(r, receivedBy, "RECORD_INVALID", e.getMessage());
         }
         String sha = PosOfflineCrypto.sha256Hex(canonical);
 
         var key = repo.findKey(keyId).orElse(null);
-        if (key == null) return reject(r, "KEY_UNKNOWN", "The signing key is not enrolled on this server.");
+        if (key == null) return reject(r, receivedBy, "KEY_UNKNOWN", "The signing key is not enrolled on this server.");
         boolean verified;
         try {
             verified = PosOfflineCrypto.verify(PosOfflineCrypto.parseP256Spki(key.spki()), canonical,
@@ -149,20 +167,22 @@ public class PosOfflineIngestService {
         } catch (IllegalArgumentException e) {
             verified = false;
         }
-        if (!verified) return reject(r, "SIGNATURE_INVALID", "The record's signature does not verify with the terminal's key.");
+        if (!verified) return reject(r, receivedBy, "SIGNATURE_INVALID", "The record's signature does not verify with the terminal's key.");
 
         if (!keyStore.tenant().equals(r.path("ten").asText())) {
-            return reject(r, "WRONG_TENANT", "This record belongs to another tenant.");
+            return reject(r, receivedBy, "WRONG_TENANT", "This record belongs to another tenant.");
         }
         var lease = repo.lockLease(leaseId).orElse(null);
-        if (lease == null) return reject(r, "LEASE_UNKNOWN", "No such offline lease on this server.");
+        if (lease == null) return reject(r, receivedBy, "LEASE_UNKNOWN", "No such offline lease on this server.");
         String mismatch = leaseMismatch(r, lease, keyId, key);
-        if (mismatch != null) return reject(r, "LEASE_MISMATCH", "The record does not match its lease: " + mismatch);
-        Long contextBranch;
-        try {
-            contextBranch = leaseService.currentBranchId();
-        } catch (PosOfflineRefusal e) {
-            contextBranch = null;
+        if (mismatch != null) return reject(r, receivedBy, "LEASE_MISMATCH", "The record does not match its lease: " + mismatch);
+        Long contextBranch = branchContext;
+        if (contextBranch == null) {
+            try {
+                contextBranch = leaseService.currentBranchId();
+            } catch (PosOfflineRefusal e) {
+                contextBranch = null;
+            }
         }
         if (!lease.branchId().equals(contextBranch)) {
             return new Result(rid, seqForAnswer, "RETRY", "BRANCH_CONTEXT",
@@ -180,10 +200,10 @@ public class PosOfflineIngestService {
                 return new Result(rid, seq, e.state(), e.reasonCode() != null ? e.reasonCode() : "DUPLICATE_SAME",
                         e.reasonDetail(), e.invoiceId(), e.invoiceNumber());
             }
-            return reject(r, "DUPLICATE_CONFLICT", "A different record already holds this id, sequence or checkout key.");
+            return reject(r, receivedBy, "DUPLICATE_CONFLICT", "A different record already holds this id, sequence or checkout key.");
         }
         if (!checkoutKey.startsWith("off-") || checkoutKey.length() > 100) {
-            return reject(r, "RECORD_INVALID", "Offline checkout keys start with off-.");
+            return reject(r, receivedBy, "RECORD_INVALID", "Offline checkout keys start with off-.");
         }
 
         long total = r.path("totalMinor").asLong(-1);
@@ -226,11 +246,11 @@ public class PosOfflineIngestService {
 
         repo.insertSale(recordId, leaseId, keyId, seq, checkoutKey, sha, OfflineJcs.canonicalize(r), signature,
                 lease.branchId(), lease.terminalId(), lease.sessionId(), total, capturedAt,
-                PosOfflineLeaseService.currentUser(), state, code, detail);
+                receivedBy, state, code, detail);
         auditService.logSessionEvent(lease.sessionId(), lease.terminalId(), lease.branchId(),
                 "HELD".equals(state) ? "OFFLINE_SALE_HELD" : "OFFLINE_SALE_RECEIVED",
                 "recordId=" + recordId + " leaseId=" + leaseId + " seq=" + seq + " totalMinor=" + total
-                        + (code != null ? " code=" + code : "") + " by=" + PosOfflineLeaseService.currentUser());
+                        + (code != null ? " code=" + code : "") + " by=" + receivedBy);
         return new Result(rid, seq, state, code, detail, null, null);
     }
 
@@ -246,14 +266,13 @@ public class PosOfflineIngestService {
         return null;
     }
 
-    private Result reject(JsonNode r, String code, String message) {
+    private Result reject(JsonNode r, String receivedBy, String code, String message) {
         String rid = r.path("rid").asText(null);
         Long seq = r.path("seq").canConvertToLong() ? r.path("seq").asLong() : null;
         log.warn("Offline record {} (seq {}) refused: {} {}", rid, seq, code, message);
         auditService.logSessionEvent(r.path("sid").canConvertToLong() ? r.path("sid").asLong() : null,
                 r.path("term").asText(null), r.path("br").canConvertToLong() ? r.path("br").asLong() : null,
-                "OFFLINE_SALE_REJECTED", "recordId=" + rid + " seq=" + seq + " code=" + code + " by="
-                        + PosOfflineLeaseService.currentUser());
+                "OFFLINE_SALE_REJECTED", "recordId=" + rid + " seq=" + seq + " code=" + code + " by=" + receivedBy);
         return new Result(rid, seq, "REJECTED", code, message, null, null);
     }
 

@@ -151,6 +151,54 @@ class SalesReturnReversalServiceTest {
         verify(creditVoucherService, never()).cancel(anyLong(), anyString());
     }
 
+    @Test
+    void refusesWhenTheVoucherWasAlreadyCancelledFromTheRegister() {
+        // Its balance went to Sales Returns (forfeited); reversing the return on top would debit
+        // AR back for value the customer never got back.
+        SalesReturn voucherReturn = approvedReturn();
+        voucherReturn.setRefundMethod(SalesReturnRefundMethod.CREDIT_VOUCHER);
+        stubLookup(voucherReturn);
+
+        CreditVoucher voucher = new CreditVoucher();
+        ReflectionTestUtils.setField(voucher, "id", 7L);
+        voucher.setVoucherNumber("CV-7");
+        voucher.setUsedAmount(BigDecimal.ZERO);
+        voucher.setStatus(com.billbull.backend.sales.voucher.CreditVoucherStatus.CANCELLED);
+        when(creditVoucherService.findBySalesReturnNumber("SR-2026-0001"))
+                .thenReturn(Optional.of(voucher));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service.reverse(1L, "keyed twice", "sup", "pw"));
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatusCode());
+        assertTrue(ex.getReason().contains("already cancelled"));
+        verify(creditVoucherService, never()).cancelForReturnReversal(anyLong(), anyString());
+        verify(stockMovementRepository, never()).save(any());
+        verify(salesReturnRepository, never()).save(any(SalesReturn.class));
+    }
+
+    @Test
+    void anUnspentVoucherIsWithdrawnAgainstReceivableNotReleased() {
+        SalesReturn voucherReturn = approvedReturn();
+        voucherReturn.setRefundMethod(SalesReturnRefundMethod.CREDIT_VOUCHER);
+        stubLookup(voucherReturn);
+        stubGlReads(BigDecimal.ZERO, 1L);
+
+        CreditVoucher voucher = new CreditVoucher();
+        ReflectionTestUtils.setField(voucher, "id", 7L);
+        voucher.setVoucherNumber("CV-7");
+        voucher.setUsedAmount(BigDecimal.ZERO);
+        voucher.setStatus(com.billbull.backend.sales.voucher.CreditVoucherStatus.ACTIVE);
+        when(creditVoucherService.findBySalesReturnNumber("SR-2026-0001"))
+                .thenReturn(Optional.of(voucher));
+
+        SalesReturn result = service.reverse(1L, "keyed twice", "sup", "pw");
+
+        assertEquals(SalesReturnStatus.REVERSED, result.getStatus());
+        verify(creditVoucherService).cancelForReturnReversal(7L, "SR-2026-0001");
+        verify(creditVoucherService, never()).cancel(anyLong(), anyString());
+    }
+
     // ── The happy path, leg by leg ──────────────────────────────────────────────────────
 
     @Test

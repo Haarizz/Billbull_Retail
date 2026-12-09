@@ -339,6 +339,108 @@ class PostingEngineContractTest {
         assertLineExists(result, PostingEngineService.ACC_ACCOUNTS_PAYABLE, new BigDecimal("1100.00"), false);
     }
 
+    @Test
+    void purchaseInvoiceAgainstGrnClearsOnlyWhatGoodsReturnsLeft() {
+        GrnEntity grn = new GrnEntity();
+        grn.setGrandTotal(new BigDecimal("1050.00"));
+        when(grnRepository.findById(99L)).thenReturn(Optional.of(grn));
+
+        // 210 of the GRN accrual (200 + 10 VAT) already released by a GRV before invoicing.
+        PurchaseInvoice pi = grnPurchaseInvoice("PI-GRN-002", 99L, 840.0, 40.0, 840.0);
+        JournalEntry result = service.createJournalFromPurchaseInvoice(pi, new BigDecimal("210.00"));
+
+        assertBalanced(result);
+        assertLineExists(result, PostingEngineService.ACC_GRN_CLEARING, new BigDecimal("840.00"), true);
+        assertLineExists(result, PostingEngineService.ACC_ACCOUNTS_PAYABLE, new BigDecimal("840.00"), false);
+    }
+
+    // =========================================================
+    // Goods Return Voucher (GRV)
+    // =========================================================
+
+    @Test
+    void grvDebitNoteDebitsPayableAndCreditsInventoryAndVat() {
+        var grv = goodsReturn("GRV-2026-0001",
+                com.billbull.backend.purchase.returns.GrvSettlementMode.DEBIT_NOTE, "200.00", "10.00", "200.00");
+
+        JournalEntry result = service.createJournalFromGoodsReturn(grv);
+
+        assertBalanced(result);
+        assertEquals("GRV-2026-0001", result.getReference());
+        assertLineExists(result, PostingEngineService.ACC_ACCOUNTS_PAYABLE, new BigDecimal("210.00"), true);
+        assertLineExists(result, PostingEngineService.ACC_INVENTORY, new BigDecimal("200.00"), false);
+        assertLineExists(result, PostingEngineService.ACC_VAT_INPUT, new BigDecimal("10.00"), false);
+        assertNoLine(result, PostingEngineService.ACC_PPV_RETURNS);
+        assertNoLine(result, PostingEngineService.ACC_GRN_CLEARING);
+    }
+
+    @Test
+    void grvAgainstUninvoicedGrnReleasesGrnClearingInsteadOfPayable() {
+        var grv = goodsReturn("GRV-2026-0002",
+                com.billbull.backend.purchase.returns.GrvSettlementMode.GRN_CLEARING, "200.00", "10.00", "200.00");
+
+        JournalEntry result = service.createJournalFromGoodsReturn(grv);
+
+        assertBalanced(result);
+        assertLineExists(result, PostingEngineService.ACC_GRN_CLEARING, new BigDecimal("210.00"), true);
+        assertLineExists(result, PostingEngineService.ACC_INVENTORY, new BigDecimal("200.00"), false);
+        assertNoLine(result, PostingEngineService.ACC_ACCOUNTS_PAYABLE);
+    }
+
+    @Test
+    void grvCreditAboveCarryingCostIsAPriceVarianceGain() {
+        // Vendor credits 220 for goods carried at 200 (e.g. FOC units spread the cost).
+        var grv = goodsReturn("GRV-2026-0003",
+                com.billbull.backend.purchase.returns.GrvSettlementMode.DEBIT_NOTE, "220.00", "11.00", "200.00");
+
+        JournalEntry result = service.createJournalFromGoodsReturn(grv);
+
+        assertBalanced(result);
+        assertLineExists(result, PostingEngineService.ACC_PPV_RETURNS, new BigDecimal("20.00"), false);
+    }
+
+    @Test
+    void grvCreditBelowCarryingCostIsAPriceVarianceLoss() {
+        var grv = goodsReturn("GRV-2026-0004",
+                com.billbull.backend.purchase.returns.GrvSettlementMode.DEBIT_NOTE, "150.00", "7.50", "200.00");
+
+        JournalEntry result = service.createJournalFromGoodsReturn(grv);
+
+        assertBalanced(result);
+        assertLineExists(result, PostingEngineService.ACC_PPV_RETURNS, new BigDecimal("50.00"), true);
+        assertLineExists(result, PostingEngineService.ACC_INVENTORY, new BigDecimal("200.00"), false);
+    }
+
+    @Test
+    void grvReversalIsTheMirrorImage() {
+        var grv = goodsReturn("GRV-2026-0005",
+                com.billbull.backend.purchase.returns.GrvSettlementMode.DEBIT_NOTE, "150.00", "7.50", "200.00");
+
+        JournalEntry result = service.reverseJournalFromGoodsReturn(grv, LocalDate.of(2026, 12, 3));
+
+        assertBalanced(result);
+        assertEquals("REV-GRV-2026-0005", result.getReference());
+        assertLineExists(result, PostingEngineService.ACC_ACCOUNTS_PAYABLE, new BigDecimal("157.50"), false);
+        assertLineExists(result, PostingEngineService.ACC_INVENTORY, new BigDecimal("200.00"), true);
+        assertLineExists(result, PostingEngineService.ACC_VAT_INPUT, new BigDecimal("7.50"), true);
+        assertLineExists(result, PostingEngineService.ACC_PPV_RETURNS, new BigDecimal("50.00"), false);
+    }
+
+    private com.billbull.backend.purchase.returns.PurchaseReturn goodsReturn(String number,
+            com.billbull.backend.purchase.returns.GrvSettlementMode mode, String sub, String tax, String inventoryCost) {
+        var grv = new com.billbull.backend.purchase.returns.PurchaseReturn();
+        grv.setGrvNumber(number);
+        grv.setReturnDate(LocalDate.of(2026, 12, 1));
+        grv.setVendorName("Vendor A");
+        grv.setSourceNumber("GRN-2026-0001");
+        grv.setSettlementMode(mode);
+        grv.setSubTotal(new BigDecimal(sub));
+        grv.setTaxTotal(new BigDecimal(tax));
+        grv.setGrandTotal(new BigDecimal(sub).add(new BigDecimal(tax)));
+        grv.setInventoryCost(new BigDecimal(inventoryCost));
+        return grv;
+    }
+
     // =========================================================
     // §21E — Returns Tests (Task 9.5)
     // =========================================================

@@ -10,11 +10,16 @@
  * Nothing here decides that a sale succeeded except an IndexedDB transaction that completed.
  */
 import {
-  closeOfflineLease, enrollOfflineKey, getOfflineCatalog, getOfflineStatus, issueOfflineLease, syncOfflineSales,
+  closeOfflineLease, enrollOfflineKey, getOfflineCatalog, getOfflineRecordStates, getOfflineStatus,
+  getSignedOfflineCatalog, issueOfflineLease, syncOfflineSales,
 } from '../../../../api/posOfflineApi';
 import { generateSigningKey, signCanonical, verifyLeaseJws } from './offlineCrypto';
 import { getAllOutbox, getCatalog, getMeta, probeStorage, putCatalog, putMeta, deleteMeta, updateOutboxSync } from './offlineDb';
 import { loadCatalogIndex } from './offlineCatalog';
+import {
+  catalogFromHub, configureStoreHub, copyPendingSales, getHubStatus, isStoreHubPaired, loadStoreHub, shareCatalog,
+  verifySignedCatalog,
+} from './storeHub';
 
 export const SYNC_STATES = Object.freeze({
   PENDING: 'PENDING',     // committed locally, not yet sent (or sent without an answer)
@@ -24,6 +29,7 @@ export const SYNC_STATES = Object.freeze({
   SYNCED: 'SYNCED',       // posted: carries the official invoice number
   REVIEW: 'REVIEW',       // held or blocked on the server: needs a supervisor
   REJECTED: 'REJECTED',   // refused by the server (signature, conflict): needs a supervisor
+  RESOLVED: 'RESOLVED',   // closed by a supervisor without posting: nothing left to do
 });
 const OPEN_STATES = new Set(['PENDING', 'SENDING', 'RETRY', 'RECEIVED']);
 
@@ -32,6 +38,7 @@ const PROBE_ONLINE_MS = 30000;
 const PROBE_OFFLINE_MS = 5000;
 const PROBE_TIMEOUT_MS = 3000;
 const CLOCK_TOLERANCE_MS = 2 * 60 * 1000;
+const STANDING_CHECK_MS = 60 * 1000;
 export const OFFLINE_ENTRY_KEY = 'billbull.pos.offlineEntry';
 
 const state = {
@@ -52,6 +59,7 @@ const state = {
   preparing: false,
   prepareError: null,
   preparedAt: null,
+  leaseNotice: null,        // the server ended an authorisation; kept while sales are still waiting
   till: null,               // { terminalId, branchId, sessionId, sessionStatus, operator }
 };
 let privateKey = null;
@@ -61,7 +69,7 @@ let api = null;
 
 const emit = () => { const snap = getOfflineState(); listeners.forEach((fn) => { try { fn(snap); } catch { /* listener */ } }); };
 export const subscribeOffline = (fn) => { listeners.add(fn); fn(getOfflineState()); return () => listeners.delete(fn); };
-export const getOfflineState = () => JSON.parse(JSON.stringify({ ...state, lease: state.lease ? { ...state.lease, jws: undefined } : null }));
+export const getOfflineState = () => JSON.parse(JSON.stringify({ ...state, hub: getHubStatus(), lease: state.lease ? { ...state.lease, jws: undefined } : null }));
 export const isOfflineRuntimeInstalled = () => state.installed;
 export const getSigningKey = () => privateKey;
 export const getRawState = () => state;
@@ -99,6 +107,7 @@ export async function probeConnectivity() {
       cache: 'no-store', credentials: 'omit', signal: ctrl?.signal,
     });
     markNetworkSuccess();
+    void copyPendingSales();
     if (hasToken() && state.needsSignIn) {
       // Signed in again (SessionLock or the login screen) after an offline sign-in.
       state.needsSignIn = false;
@@ -107,10 +116,13 @@ export async function probeConnectivity() {
       void maybePrepare();
     }
     if (hasToken() && state.outbox.pending > 0 && !state.syncing) void runSync();
+    if (hasToken()) void checkStanding();
     scheduleProbe(state.needsSignIn || state.outbox.pending > 0 ? PROBE_OFFLINE_MS : PROBE_ONLINE_MS);
     return true;
   } catch {
     markNetworkFailure();
+    // The shop network can be up while the internet is down.
+    void copyPendingSales();
     return false;
   } finally {
     clearTimeout(t);
@@ -141,6 +153,67 @@ async function afterReconnect() {
   await maybePrepare();
 }
 
+// ------------------------------------------------------------------ standing with the server
+
+let standingCheckedAt = 0;
+
+/**
+ * Drops the local authorisation when the server no longer holds it as active (an administrator
+ * abandoned or revoked it). Committed sales stay in the outbox and are still sent; the server holds
+ * them for review. Without this the till would keep selling under a dead lease and never get another.
+ */
+async function applyServerStanding(status) {
+  const lease = state.lease;
+  if (!lease || lease.claims.term !== (state.till?.terminalId || state.device?.terminalId)) return;
+  if (status.lease?.leaseId === lease.leaseId) return;
+  await deleteMeta('lease');
+  state.lease = null;
+  state.leaseNotice = 'The server ended an earlier offline authorisation on this till. Sales still waiting under it need a supervisor.';
+  emit();
+}
+
+/** Learns what became of sales under review (posted by a supervisor, or resolved without posting). */
+async function refreshReviewRecords() {
+  const rows = (await getAllOutbox()).filter((r) => r.syncState === 'REVIEW');
+  if (!rows.length) return;
+  const byBranch = new Map();
+  rows.forEach((r) => byBranch.set(r.record.br, [...(byBranch.get(r.record.br) || []), r.rid]));
+  for (const [branchId, ids] of byBranch) {
+    for (let i = 0; i < ids.length; i += 200) {
+      const data = await getOfflineRecordStates(ids.slice(i, i + 200), { branchId });
+      for (const s of data?.records || []) {
+        if (s.status === 'POSTED') {
+          await updateOutboxSync(s.recordId, { syncState: 'SYNCED', syncCode: null, syncMessage: null, invoiceId: s.invoiceId, invoiceNumber: s.invoiceNumber, syncedAt: new Date().toISOString() });
+        } else if (s.status === 'RESOLVED') {
+          await updateOutboxSync(s.recordId, { syncState: 'RESOLVED', syncMessage: null });
+        }
+      }
+    }
+  }
+  await refreshOutboxCounts();
+}
+
+/** The notice stays as long as there is something for the cashier to follow up. */
+function clearNoticeWhenSettled() {
+  if (state.leaseNotice && !state.outbox.review && !state.outbox.pending) {
+    state.leaseNotice = null;
+    emit();
+  }
+}
+
+/** At most once a minute while online and signed in. */
+export async function checkStanding({ force = false } = {}) {
+  if (!state.installed || !hasToken()) return;
+  if (!force && Date.now() - standingCheckedAt < STANDING_CHECK_MS) return;
+  standingCheckedAt = Date.now();
+  try {
+    const terminalId = state.till?.terminalId || state.device?.terminalId;
+    if (state.lease && terminalId) await applyServerStanding(await getOfflineStatus(terminalId));
+    await refreshReviewRecords();
+    if (state.lease) clearNoticeWhenSettled();
+  } catch { /* the next check tries again; nothing local changes without a server answer */ }
+}
+
 // ------------------------------------------------------------------ install
 
 export async function installOfflineRuntime({ apiInstance } = {}) {
@@ -152,7 +225,9 @@ export async function installOfflineRuntime({ apiInstance } = {}) {
     window.addEventListener('offline', () => markNetworkFailure());
     if (navigator.onLine === false) state.connectivity = 'offline';
   }
+  configureStoreHub({ getKey: () => privateKey, getDevice: () => state.device, onChange: () => emit() });
   await loadLocalState();
+  try { await loadStoreHub(); } catch { /* storage errors are reported by checkStorage */ }
   void checkStorage();
   void probeConnectivity();
 }
@@ -284,6 +359,7 @@ async function prepare({ force }) {
   try {
     const status = await getOfflineStatus(till.terminalId);
     state.enabled = !!status.enabled;
+    await applyServerStanding(status);
     if (!state.enabled) return;
     const local = state.device;
     state.enrolledOnServer = !!status.keyId && local?.keyId === status.keyId && local?.terminalId === till.terminalId && !!privateKey;
@@ -294,7 +370,7 @@ async function prepare({ force }) {
     const stale = !snapshot || snapshot.branchId !== till.branchId
       || Date.now() - Date.parse(snapshot.generatedAt || 0) > CATALOG_MAX_AGE_MS;
     if (stale || force) {
-      const fresh = await getOfflineCatalog();
+      const fresh = await downloadCatalog(till.branchId, force);
       await putCatalog(fresh);
       loadCatalogIndex(fresh);
       state.catalog = { version: fresh.version, count: fresh.products?.length || 0, generatedAt: fresh.generatedAt, branchId: fresh.branchId };
@@ -329,6 +405,22 @@ async function prepare({ force }) {
   }
 }
 
+/**
+ * With a store hub: take the catalogue another till already fetched, otherwise download the signed
+ * one and pass it on. Without a hub this is the ordinary download.
+ */
+async function downloadCatalog(branchId, force) {
+  if (!isStoreHubPaired()) return getOfflineCatalog();
+  if (!force) {
+    const shared = await catalogFromHub(branchId, Math.floor(estimatedServerNow() / 1000));
+    if (shared) return shared;
+  }
+  const signed = await getSignedOfflineCatalog();
+  const { catalog } = await verifySignedCatalog(signed, branchId);
+  await shareCatalog(signed);
+  return catalog;
+}
+
 async function obtainLease(till) {
   const res = await issueOfflineLease({ terminalId: till.terminalId, sessionId: till.sessionId, catalogVersion: state.catalog?.version });
   // The lease must be signed by the server key pinned at enrolment.
@@ -352,6 +444,8 @@ async function obtainLease(till) {
   await putMeta('counter', counter);
   state.lease = lease;
   state.counter = counter;
+  await refreshOutboxCounts();
+  clearNoticeWhenSettled();
 }
 
 async function saveProfile(till) {
@@ -375,7 +469,7 @@ export async function settleLease() {
   const lease = state.lease;
   if (!lease) return true;
   const rows = (await getAllOutbox()).filter((r) => r.record?.lid === lease.leaseId);
-  if (rows.some((r) => r.syncState !== 'SYNCED')) return false;
+  if (rows.some((r) => r.syncState !== 'SYNCED' && r.syncState !== 'RESOLVED')) return false;
   const summary = {
     typ: 'bb.pos.offline.lease-close', v: 1, lid: lease.leaseId,
     count: rows.length,
@@ -394,6 +488,8 @@ export async function settleLease() {
 export async function releaseOfflineLeaseForClosure(sessionId) {
   if (!state.installed || !state.lease || state.lease.claims.sid !== Number(sessionId)) return;
   await runSync();
+  // A supervisor may have resolved a sale, or abandoned the lease, since the last check.
+  await checkStanding({ force: true });
   if (!(await settleLease())) {
     throw new Error('Offline sales from this till are still waiting to synchronise or need supervisor review, so the session cannot close yet.');
   }
@@ -496,6 +592,7 @@ async function doSync() {
           case 'RECEIVED': patch.syncState = 'RECEIVED'; break;
           case 'HELD': case 'BLOCKED': patch.syncState = 'REVIEW'; break;
           case 'REJECTED': patch.syncState = 'REJECTED'; break;
+          case 'RESOLVED': patch.syncState = 'RESOLVED'; break;
           default: patch.syncState = 'RETRY';
         }
         await updateOutboxSync(result.recordId, patch);
@@ -523,7 +620,9 @@ export function __resetOfflineRuntimeForTests() {
     counter: null, catalog: null, storage: { ready: null, persisted: null, quota: null, usage: null, error: null },
     outbox: { pending: 0, review: 0, rejected: 0, synced: 0, total: 0 }, syncing: false, lastSyncAt: null,
     lastSyncError: null, needsSignIn: false, preparing: false, prepareError: null, preparedAt: null, till: null,
+    leaseNotice: null,
   });
+  standingCheckedAt = 0;
   privateKey = null;
   api = null;
   listeners.clear();

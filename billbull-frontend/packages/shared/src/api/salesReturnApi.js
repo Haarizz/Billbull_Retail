@@ -60,19 +60,34 @@ export const saveSalesReturn = async (payload) => {
  * approval that needs sign-off and does not carry it — the dialog is a convenience, not the
  * control.
  *
- * @param {{supervisorUsername: string, supervisorPassword: string}} [authorization]
+ * An optional `remarks` (the approval note) is recorded on the return as approvalRemarks.
+ *
+ * @param {{supervisorUsername?: string, supervisorPassword?: string, remarks?: string}} [authorization]
  */
 export const updateSalesReturnStatus = async (id, status, authorization = null) => {
     const res = await api.put(
         `${BASE_URL}/${id}/status`,
         authorization
             ? {
-                supervisorUsername: authorization.supervisorUsername,
-                supervisorPassword: authorization.supervisorPassword,
+                supervisorUsername: authorization.supervisorUsername ?? null,
+                supervisorPassword: authorization.supervisorPassword ?? null,
+                remarks: authorization.remarks ?? null,
             }
             : null,
         { params: { status } }
     );
+    return res.data;
+};
+
+/** Abandons a draft return. The backend requires a reason (400) and a DRAFT status (409). */
+export const cancelSalesReturn = async (id, remarks) => {
+    const res = await api.post(`${BASE_URL}/${id}/cancel`, { remarks: remarks ?? null });
+    return res.data;
+};
+
+/** Reopens a cancelled return as a draft (409 for any other status). */
+export const reopenSalesReturn = async (id) => {
+    const res = await api.post(`${BASE_URL}/${id}/reopen`);
     return res.data;
 };
 

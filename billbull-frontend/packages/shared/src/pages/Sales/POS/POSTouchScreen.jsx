@@ -1686,8 +1686,7 @@ const POSTouchScreen = React.memo((props) => {
         isOpen={showQuickProductModal}
         source="pos"
         zIndexClass="z-[250]"
-        title="Quick Create & Auto-Add Product"
-        subtitle="Instantly add product to inventory and current cart"
+        subtitle="Saved to inventory and added to the current cart"
         submitLabel="Save & Add to Cart"
         useExistingLabel="Add Existing to Cart"
         onClose={() => setShowQuickProductModal(false)}

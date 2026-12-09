@@ -45,10 +45,29 @@ public class CreditVoucherController {
         return voucherService.validate(code);
     }
 
+    /** The back-office voucher register: this branch's vouchers, newest first. */
+    @GetMapping
+    public com.billbull.backend.util.PageResponse<CreditVoucherResponse> page(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "30") int size,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String status) {
+        modulePermissionService.requireCanView(MODULE);
+        return voucherService.page(page, size, search, status);
+    }
+
+    /** One voucher for the register's preview (branch-scoped). */
+    @GetMapping("/{id:[0-9]+}")
+    public CreditVoucherResponse get(@PathVariable Long id) {
+        modulePermissionService.requireCanView(MODULE);
+        return voucherService.getResponse(id);
+    }
+
     /** A voucher's full history — issue, every redemption, any adjustment or cancellation. */
     @GetMapping("/{id}/history")
     public List<Map<String, Object>> history(@PathVariable Long id) {
         modulePermissionService.requireCanView(MODULE);
+        voucherService.getResponse(id); // branch scope: 403 for another branch's voucher
         return voucherService.getHistory(id).stream()
                 .map(t -> {
                     Map<String, Object> row = new java.util.LinkedHashMap<>();

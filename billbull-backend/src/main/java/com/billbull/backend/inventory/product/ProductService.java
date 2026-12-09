@@ -1067,9 +1067,12 @@ public class ProductService {
 
     @Transactional(readOnly = true)
     public java.util.Map<Long, Integer> batchBranchScopedStockForPos(List<Long> productIds) {
+        return posStockForBranch(activeBranchId(), productIds);
+    }
+
+    /** The same POS stock rule for an explicit branch (the store hub has no signed-in user). */
+    public java.util.Map<Long, Integer> posStockForBranch(Long activeBranchId, List<Long> productIds) {
         if (productIds == null || productIds.isEmpty()) return new java.util.HashMap<>();
-        
-        Long activeBranchId = activeBranchId();
         if (activeBranchId == null) {
             // CRITICAL SAFETY RULE: Never fall back to company-wide stock for POS!
             // If branch is unknown, return 0 stock to match the default warehouse validation fail-safe.
@@ -1104,8 +1107,10 @@ public class ProductService {
             }
         }
 
-        // 2. Bulk fetch reservations
-        List<Product> products = productRepo.findAllById(productIds);
+        // 2. Bulk fetch reservations. Only where there is stock: the answer below is clamped at zero,
+        // so a reservation cannot change it for an item with nothing on hand.
+        List<Long> stocked = productIds.stream().filter(id -> onHandMap.getOrDefault(id, 0) > 0).toList();
+        List<Product> products = productRepo.findAllById(stocked);
         java.util.Map<Long, java.util.Map<Long, Integer>> allReservations = warehouseStockService.getReservedQuantitiesByProductAndWarehouse(products);
         
         for (Long productId : productIds) {

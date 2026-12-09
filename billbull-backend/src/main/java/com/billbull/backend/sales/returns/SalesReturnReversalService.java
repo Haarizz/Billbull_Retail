@@ -234,8 +234,17 @@ public class SalesReturnReversalService {
                             + voucher.getVoucherNumber() + " has already been redeemed for " + used
                             + ". Cancelling it would take back value the customer has spent.");
         }
-        creditVoucherService.cancel(voucher.getId(),
-                "Sales Return " + salesReturn.getReturnNumber() + " reversed");
+        // Already cancelled from the voucher register: its balance was released to Sales Returns
+        // (the customer forfeited it). Reversing the return on top would debit AR back for value
+        // that was never given back, so the books would show the customer owing it. Refused.
+        if (voucher.getStatus() == com.billbull.backend.sales.voucher.CreditVoucherStatus.CANCELLED) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "Cannot reverse " + salesReturn.getReturnNumber() + ": voucher "
+                            + voucher.getVoucherNumber() + " was already cancelled"
+                            + (voucher.getCancelledBy() != null ? " by " + voucher.getCancelledBy() : "")
+                            + " and its balance released, so the return can no longer be reversed.");
+        }
+        creditVoucherService.cancelForReturnReversal(voucher.getId(), salesReturn.getReturnNumber());
     }
 
     /**

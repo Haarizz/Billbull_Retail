@@ -20,7 +20,9 @@ import java.time.LocalDate;
  * <p><b>Balance model.</b> {@code originalAmount = usedAmount + remainingAmount} is an invariant
  * enforced on every mutation ({@link #redeem}). {@code remainingAmount} is a materialised running
  * total; the authoritative history is the {@link CreditVoucherTransaction} ledger, so the balance
- * can always be reconstructed and audited.
+ * can always be reconstructed and audited. The one exception is a CANCELLED voucher: its unspent
+ * balance is released, so {@code remainingAmount} is 0 and the release lives in the ledger
+ * (database check {@code chk_credit_voucher_balance}, V176).
  *
  * <p><b>Concurrency.</b> Redemption must take a pessimistic write lock on this row
  * ({@code CreditVoucherRepository.findByIdForUpdate}). Without it two terminals can each read the

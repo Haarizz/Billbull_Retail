@@ -468,4 +468,24 @@ public class PurchaseInvoice extends BaseEntity {
 		this.stockPosted = stockPosted;
 	}
 
+	/* ===== APPROVAL DECISION (V167) ===== */
+
+	@Column(name = "approval_remarks", length = 1000)
+	private String approvalRemarks;
+	@Column(name = "rejected_by")
+	private String rejectedBy;
+	@Column(name = "rejected_at")
+	private LocalDateTime rejectedAt;
+	@Column(name = "rejection_reason", length = 1000)
+	private String rejectionReason;
+
+	public String getApprovalRemarks() { return approvalRemarks; }
+	public void setApprovalRemarks(String v) { this.approvalRemarks = v; }
+	public String getRejectedBy() { return rejectedBy; }
+	public void setRejectedBy(String v) { this.rejectedBy = v; }
+	public LocalDateTime getRejectedAt() { return rejectedAt; }
+	public void setRejectedAt(LocalDateTime v) { this.rejectedAt = v; }
+	public String getRejectionReason() { return rejectionReason; }
+	public void setRejectionReason(String v) { this.rejectionReason = v; }
+
 }

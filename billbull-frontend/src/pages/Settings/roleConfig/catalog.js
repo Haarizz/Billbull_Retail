@@ -55,6 +55,7 @@ export const MODULES = [
       { key: 'purchases.rfq',       label: 'Vendor Price Shares (RFQs)' },
       { key: 'purchases.lpo',       label: 'LPOs & Approvals' },
       { key: 'purchases.grn',       label: 'GRN / Goods Receipt' },
+      { key: 'purchases.grv',       label: 'GRV / Goods Return to Vendor' },
       { key: 'purchases.invoice',   label: 'Purchase Invoices' },
       { key: 'purchases.payment',   label: 'Vendor Payments' },
       { key: 'purchases.templates', label: 'Print & Email Templates' },

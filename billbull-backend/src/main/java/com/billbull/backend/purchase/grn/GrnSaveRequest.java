@@ -19,5 +19,7 @@ public record GrnSaveRequest(
         Integer packages,
         String receivedBy,
         String checkedBy,
-        List<GrnItemRequest> items) {
+        List<GrnItemRequest> items,
+        // Receiving/logistics references; null (older clients) leaves the stored values alone.
+        GrnLogistics logistics) {
 }

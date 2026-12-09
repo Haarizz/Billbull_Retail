@@ -71,6 +71,25 @@ public class Lpo extends BaseEntity {
 	private String approvedBy;
 	private LocalDateTime approvedAt;
 
+	/* ===== SENT TO VENDOR (V165) ===== */
+	@Column(name = "sent_to_vendor_at")
+	private LocalDateTime sentToVendorAt;
+	@Column(name = "sent_to_vendor_by")
+	private String sentToVendorBy;
+	@Column(name = "sent_to_vendor_via", length = 20)
+	private String sentToVendorVia; // EMAIL | MANUAL
+	@Column(name = "sent_to_vendor_email", length = 320)
+	private String sentToVendorEmail;
+
+	public LocalDateTime getSentToVendorAt() { return sentToVendorAt; }
+	public void setSentToVendorAt(LocalDateTime v) { this.sentToVendorAt = v; }
+	public String getSentToVendorBy() { return sentToVendorBy; }
+	public void setSentToVendorBy(String v) { this.sentToVendorBy = v; }
+	public String getSentToVendorVia() { return sentToVendorVia; }
+	public void setSentToVendorVia(String v) { this.sentToVendorVia = v; }
+	public String getSentToVendorEmail() { return sentToVendorEmail; }
+	public void setSentToVendorEmail(String v) { this.sentToVendorEmail = v; }
+
 	/* ===== STOCK FLAGS ===== */
 	@Column(nullable = false)
 	private boolean stockPosted = false; // AUTHORITATIVE

@@ -77,12 +77,27 @@ export const deleteSalesOrder = async (id) => {
 // --------------------
 // UPDATE STATUS
 // --------------------
+// Legacy: the backend now accepts only CONFIRMED and CANCELLED here (the till cancels through
+// it); every other status is set by payments, delivery notes and invoices.
 export const updateSalesOrderStatus = async (id, status) => {
   const res = await api.put(
     `${BASE_URL}/${id}/status`,
     null,
     { params: { status } }
   );
+  return res.data;
+};
+
+// Confirm a draft: stock check, batch picks and reservation (409 if not a draft).
+export const confirmSalesOrder = async (id) => {
+  const res = await api.post(`${BASE_URL}/${id}/confirm`);
+  return res.data;
+};
+
+// Cancel an order not yet delivered or invoiced. Reason required (400); a live delivery note,
+// an advance still held, or a delivered/invoiced order are refused (409).
+export const cancelSalesOrder = async (id, reason) => {
+  const res = await api.post(`${BASE_URL}/${id}/cancel`, { remarks: reason ?? null });
   return res.data;
 };
 

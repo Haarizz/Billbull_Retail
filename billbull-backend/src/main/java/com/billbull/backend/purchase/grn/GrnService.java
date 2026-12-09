@@ -196,6 +196,9 @@ public class GrnService {
         grn.setPackageCount(req.packages());
         grn.setReceivedBy(req.receivedBy());
         grn.setCheckedBy(req.checkedBy());
+        if (req.logistics() != null) {
+            req.logistics().applyTo(grn);
+        }
 
         // ✅ LINK SOURCE DOCUMENT (LPO or Direct Purchase)
         if (req.lpo() != null && !req.lpo().isBlank() && !req.lpo().equalsIgnoreCase("Manual")
@@ -429,9 +432,21 @@ public class GrnService {
 
         grn.setStatus(GrnStatus.QC_PENDING);
         grn.setQcStatus(QcStatus.IN_PROGRESS);
+        grn.setQcSubmittedAt(java.time.LocalDateTime.now());
+        grn.setQcSubmittedBy(currentUsername());
+        // A fresh submission starts a fresh decision.
+        grn.setQcDecidedAt(null);
+        grn.setQcDecidedBy(null);
+        grn.setQcRemarks(null);
+        grn.setQcRejected(null);
     }
 
     public void approveQc(Long id) {
+        approveQc(id, null);
+    }
+
+    /** QC approval: QC_PENDING -> QC_COMPLETED, stamped with the approver and optional remarks. */
+    public void approveQc(Long id, String remarks) {
         GrnEntity grn = getScopedGrn(id);
         vendorValidationService.validateVendorEligibleForPurchasing(grn.getVendorId());
 
@@ -441,6 +456,42 @@ public class GrnService {
 
         grn.setStatus(GrnStatus.QC_COMPLETED);
         grn.setQcStatus(QcStatus.COMPLETED);
+        grn.setQcDecidedAt(java.time.LocalDateTime.now());
+        grn.setQcDecidedBy(currentUsername());
+        grn.setQcRemarks(blankToNull(remarks));
+        grn.setQcRejected(false);
+    }
+
+    /**
+     * QC rejection: QC_PENDING -> DRAFT so the receiver can correct quantities and resubmit.
+     * Nothing has been posted at this point, so no stock or ledger effect. A reason is required.
+     */
+    public void rejectQc(Long id, String remarks) {
+        GrnEntity grn = getScopedGrn(id);
+
+        if (grn.getStatus() != GrnStatus.QC_PENDING || grn.getQcStatus() != QcStatus.IN_PROGRESS) {
+            throw new IllegalStateException("Only a GRN awaiting QC can be rejected");
+        }
+        if (remarks == null || remarks.isBlank()) {
+            throw new IllegalArgumentException("A reason is required to reject QC");
+        }
+
+        grn.setStatus(GrnStatus.DRAFT);
+        grn.setQcStatus(QcStatus.NOT_STARTED);
+        grn.setQcDecidedAt(java.time.LocalDateTime.now());
+        grn.setQcDecidedBy(currentUsername());
+        grn.setQcRemarks(remarks.trim());
+        grn.setQcRejected(true);
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    private static String currentUsername() {
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.isAuthenticated() ? auth.getName() : null;
     }
 
     /* ================= POST STOCK (ONLY PLACE) ================= */
@@ -578,6 +629,8 @@ public class GrnService {
 
         grn.setStockPosted(true);
         grn.setStatus(GrnStatus.POSTED);
+        grn.setPostedAt(java.time.LocalDateTime.now());
+        grn.setPostedBy(currentUsername());
 
         // Update linked LPO to COMPLETED
         if (grn.getLpo() != null) {
@@ -689,7 +742,45 @@ public class GrnService {
                 g.getBranchId(),
                 g.getBranchName(),
                 g.getBranchCode(),
-                locationMode.name());
+                locationMode.name(),
+                g.getSourceType() != null ? g.getSourceType().name() : null,
+                linkedLpoId(g),
+                linkedLpoNumber(g),
+                g.getCreatedBy(),
+                g.getCreatedAt(),
+                g.getUpdatedAt(),
+                g.getQcSubmittedAt(),
+                g.getQcSubmittedBy(),
+                g.getQcDecidedAt(),
+                g.getQcDecidedBy(),
+                g.getQcRemarks(),
+                g.getQcRejected(),
+                g.getPostedAt(),
+                g.getPostedBy(),
+                g.getId() == null ? List.of() : invoiceRepo.findByGrnId(g.getId()).stream()
+                        .filter(inv -> inv.getStatus() != com.billbull.backend.purchase.invoice.InvoiceStatus.REVERSED)
+                        .map(inv -> new GrnDetailResponse.LinkedInvoice(
+                                inv.getId(), inv.getInvoiceNumber(),
+                                inv.getStatus() != null ? inv.getStatus().name() : null))
+                        .toList(),
+                GrnLogistics.of(g));
+    }
+
+    /** The LPO this GRN receives against (join first, else the referenceId LpoService links by). */
+    private Long linkedLpoId(GrnEntity g) {
+        if (g.getLpo() != null) return g.getLpo().getId();
+        if (g.getReferenceId() != null
+                && (g.getSourceType() == GrnSourceType.MANUAL || g.getSourceType() == GrnSourceType.SYSTEM_AUTO)) {
+            return g.getReferenceId();
+        }
+        return null;
+    }
+
+    private String linkedLpoNumber(GrnEntity g) {
+        if (g.getLpo() != null) return g.getLpo().getLpoNumber();
+        if (linkedLpoId(g) == null) return null;
+        String n = g.getLpoNumber();
+        return n == null || n.isBlank() || n.equalsIgnoreCase("Manual") || n.equalsIgnoreCase("(Link-Lost)") ? null : n;
     }
 
     /* ================= LINE LOCATIONS ================= */

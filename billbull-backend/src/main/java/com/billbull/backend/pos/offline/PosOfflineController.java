@@ -32,17 +32,17 @@ public class PosOfflineController {
     private final PosOfflineLeaseService leaseService;
     private final PosOfflineCatalogService catalogService;
     private final PosOfflineIngestService ingestService;
-    private final PosOfflineRepository repo;
+    private final PosOfflineReviewService reviewService;
     private final PosOfflineSettings settings;
     private final ModulePermissionService modulePermissionService;
 
     public PosOfflineController(PosOfflineLeaseService leaseService, PosOfflineCatalogService catalogService,
-                                PosOfflineIngestService ingestService, PosOfflineRepository repo,
+                                PosOfflineIngestService ingestService, PosOfflineReviewService reviewService,
                                 PosOfflineSettings settings, ModulePermissionService modulePermissionService) {
         this.leaseService = leaseService;
         this.catalogService = catalogService;
         this.ingestService = ingestService;
-        this.repo = repo;
+        this.reviewService = reviewService;
         this.settings = settings;
         this.modulePermissionService = modulePermissionService;
     }
@@ -79,6 +79,18 @@ public class PosOfflineController {
     public Map<String, Object> catalog() {
         requireTill();
         return catalogService.build(enabledBranch());
+    }
+
+    /**
+     * The catalogue as an exact string plus the server's signature over its hash, so a till can take
+     * a copy from a store hub and know it was not altered.
+     */
+    @GetMapping("/catalog/signed")
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> signedCatalog() {
+        requireTill();
+        Long branchId = enabledBranch();
+        return leaseService.signCatalog(branchId, catalogService.build(branchId));
     }
 
     /** Body: {terminalId, sessionId, catalogVersion}. */
@@ -127,21 +139,41 @@ public class PosOfflineController {
     @PreAuthorize("isAuthenticated()")
     public List<Map<String, Object>> review() {
         requireTill();
-        Long branchId = leaseService.currentBranchId();
-        return repo.findReviewQueue(branchId).stream().map(s -> {
-            Map<String, Object> m = new java.util.LinkedHashMap<>();
-            m.put("recordId", s.id());
-            m.put("leaseId", s.leaseId());
-            m.put("terminalId", s.terminalId());
-            m.put("sessionId", s.sessionId());
-            m.put("seq", s.localSeq());
-            m.put("totalMinor", s.totalMinor());
-            m.put("state", s.state());
-            m.put("code", s.reasonCode());
-            m.put("detail", s.reasonDetail());
-            m.put("receivedAt", s.receivedAt().toString());
-            return m;
-        }).toList();
+        return reviewService.queue();
+    }
+
+    /** Body: {recordIds: [...]}. Lets a till learn what became of its records under review. */
+    @PostMapping("/sales/states")
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> states(@RequestBody JsonNode body) {
+        requireTill();
+        JsonNode ids = body.path("recordIds");
+        if (!ids.isArray() || ids.size() > 200) {
+            throw new PosOfflineRefusal(HttpStatus.BAD_REQUEST, "BATCH_INVALID", "Send 1 to 200 record ids.");
+        }
+        List<UUID> list = new java.util.ArrayList<>();
+        try {
+            ids.forEach(id -> list.add(UUID.fromString(id.asText())));
+        } catch (IllegalArgumentException e) {
+            throw new PosOfflineRefusal(HttpStatus.BAD_REQUEST, "BATCH_INVALID", "A record id is not valid.");
+        }
+        return Map.of("records", reviewService.states(list));
+    }
+
+    /** Body: {reason}. Administrator only: post a held or blocked record through the normal checkout. */
+    @PostMapping("/sales/{recordId}/post")
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> postReviewed(@PathVariable UUID recordId, @RequestBody Map<String, String> body) {
+        requireTill();
+        return reviewService.post(recordId, body.get("reason"));
+    }
+
+    /** Body: {reason}. Administrator only: close a held or blocked record without posting it. */
+    @PostMapping("/sales/{recordId}/resolve")
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> resolveReviewed(@PathVariable UUID recordId, @RequestBody Map<String, String> body) {
+        requireTill();
+        return reviewService.resolve(recordId, body.get("reason"));
     }
 
     @ExceptionHandler(PosOfflineRefusal.class)

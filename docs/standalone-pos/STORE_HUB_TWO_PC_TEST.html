@@ -1,0 +1,295 @@
+<title>Store Hub Two-PC Trial</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; setup as numbered steps, tests as tick-off cards with Pass / Fail and a note. */
+:root {
+  --bg: #fbfaf6; --panel: #ffffff; --fg: #1f2a33; --muted: #5d6b75; --line: #e6e1d3;
+  --accent: #f5c742; --accent-ink: #6b4e00; --accent-soft: #fff8e7;
+  --pass: #1f7a4d; --pass-soft: #e5f4ec; --fail: #b3261e; --fail-soft: #fbe9e7;
+  --code-bg: #f3f0e6;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", Consolas, "Courier New", monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #161b1f; --panel: #1e252a; --fg: #e8ecef; --muted: #9aa8b2; --line: #2f3a41;
+  --accent: #f5c742; --accent-ink: #f5c742; --accent-soft: #2b2613;
+  --pass: #5fd39a; --pass-soft: #163327; --fail: #ff8a80; --fail-soft: #3a1f1d; --code-bg: #12171a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #161b1f; --panel: #1e252a; --fg: #e8ecef; --muted: #9aa8b2; --line: #2f3a41;
+  --accent: #f5c742; --accent-ink: #f5c742; --accent-soft: #2b2613;
+  --pass: #5fd39a; --pass-soft: #163327; --fail: #ff8a80; --fail-soft: #3a1f1d; --code-bg: #12171a; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.6 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+main { max-width: 820px; margin: 0 auto; padding-block: 40px 80px; display: grid; gap: 36px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.2; margin: 0; }
+h1 { font-size: 2rem; } h2 { font-size: 1.35rem; } h3 { font-size: 1.02rem; }
+p, ul, ol { margin: 0; } ul, ol { padding-left: 1.3em; display: grid; gap: 4px; }
+section { display: grid; gap: 14px; }
+.lede { color: var(--muted); max-width: 65ch; }
+.eyebrow { font: 600 .72rem/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+code, .cmd { font-family: var(--mono); font-size: .86em; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.cmd { display: flex; gap: 8px; align-items: flex-start; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.cmd pre { margin: 0; flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.cmd button { flex: none; font: 500 .75rem var(--body); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+.cmd button:focus-visible, .verdict button:focus-visible, .tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.map { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 6px; align-content: start; }
+.box h3 { display: flex; gap: 8px; align-items: baseline; }
+.tag { font: 600 .7rem var(--mono); background: var(--accent); color: #2a2000; border-radius: 4px; padding: 1px 6px; }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+.tablewrap { overflow-x: auto; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 600 .74rem var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+ol.steps { list-style: none; padding: 0; counter-reset: s; gap: 14px; }
+ol.steps > li { counter-increment: s; display: grid; grid-template-columns: 2rem 1fr; gap: 4px 10px; }
+ol.steps > li::before { content: counter(s); font: 600 .85rem var(--display); background: var(--accent-soft); color: var(--accent-ink); border: 1px solid var(--accent); border-radius: 50%; width: 1.7rem; height: 1.7rem; display: grid; place-items: center; }
+ol.steps > li > div { display: grid; gap: 6px; min-width: 0; }
+.note { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 8px; padding: 10px 12px; font-size: .92rem; }
+.test { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; }
+.test[data-v="pass"] { border-left-color: var(--pass); }
+.test[data-v="fail"] { border-left-color: var(--fail); }
+.test header { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.test .id { font: 600 .8rem var(--mono); color: var(--muted); }
+.expect { border-top: 1px dashed var(--line); padding-top: 8px; }
+.expect b { font-family: var(--display); }
+.verdict { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.verdict button { font: 600 .8rem var(--body); border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 999px; padding: 4px 14px; cursor: pointer; }
+.verdict button[aria-pressed="true"][data-set="pass"] { background: var(--pass-soft); color: var(--pass); border-color: var(--pass); }
+.verdict button[aria-pressed="true"][data-set="fail"] { background: var(--fail-soft); color: var(--fail); border-color: var(--fail); }
+.verdict input { flex: 1; min-width: 160px; font: inherit; font-size: .88rem; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 6px; padding: 4px 8px; }
+.tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; position: sticky; top: env(safe-area-inset-top, 0px); background: var(--bg); padding-block: 10px; z-index: 5; border-bottom: 1px solid var(--line); }
+.tools button { font: 600 .85rem var(--body); border: 1px solid var(--accent); background: var(--accent); color: #2a2000; border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+.tools button.ghost { background: transparent; color: var(--fg); border-color: var(--line); }
+.tally { font: 500 .88rem var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+#copied { color: var(--pass); font-size: .85rem; }
+textarea#out { width: 100%; min-height: 140px; font: .8rem var(--mono); background: var(--code-bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; box-sizing: border-box; }
+@media (prefers-reduced-motion: no-preference) { .test { transition: border-color .15s; } }
+</style>
+
+<main>
+  <header style="display:grid;gap:10px">
+    <p class="eyebrow">BillBull POS · Store hub · trial on two PCs</p>
+    <h1>Store Hub Two-PC Trial</h1>
+    <p class="lede">This trial checks the store hub on real separate computers. Two tills sell offline while the shop network stays up. The hub stops them selling the same last unit, keeps a copy of every sale, and hands those copies to the cloud when the internet returns, even from a till that is switched off. Allow about 90 minutes. Tick Pass or Fail on each test, then use <b>Copy results</b> and paste them back.</p>
+  </header>
+
+  <section>
+    <h2>The setup</h2>
+    <div class="map">
+      <div class="box"><h3><span class="tag">PC A</span> Hub PC</h3>
+        <p>The dev PC with this repository. It runs the trial "cloud" (a copied database), the Store Hub, and <b>Till A</b>.</p></div>
+      <div class="box"><h3><span class="tag">PC B</span> Second till</h3>
+        <p>Any Windows 10/11 PC on the same network. It runs <b>Till B</b> only and needs no repository.</p></div>
+      <div class="box"><h3><span class="tag">NET</span> Shop network</h3>
+        <p>Both PCs are on one router or switch, and Windows calls the network <b>Private</b> on both. "Cutting the internet" means closing one window on PC A. The network itself stays up.</p></div>
+    </div>
+    <div class="tablewrap"><table>
+      <tr><th>What</th><th>Where</th></tr>
+      <tr><td>Till installer 0.3.0</td><td><code>tools\pos-desktop\dist\BillBullPOS-Setup-0.3.0.exe</code> (copy it to PC B)</td></tr>
+      <tr><td>Hub installer 0.1.0</td><td><code>tools\pos-store-hub\installer\output\BillBullStoreHubSetup-0.1.0.exe</code></td></tr>
+      <tr><td>Trial server script</td><td><code>tools\pos-store-hub\trial\start-trial-server.ps1</code></td></tr>
+      <tr><td>Trial database</td><td><code>billbull_hub_trial_20261130</code>, a copy. Your 8080 backend and <code>testdb</code> are not touched.</td></tr>
+      <tr><td>Sign-ins (trial copy only)</td><td><code>admin</code> and <code>cashier1@test.com</code>, password <code>M3offline!2026</code></td></tr>
+      <tr><td>Test item</td><td>Code <code>08747</code>, "1 GANG 1 WAY SCHINEIDER WHITE", price 100, <b>3 in stock</b>. Branch stock check is <b>on</b>.</td></tr>
+    </table></div>
+    <p class="note">Both installers are unsigned, so Windows SmartScreen warns: choose <b>More info → Run anyway</b>. No receipt printer is needed. A print error never undoes a saved sale.</p>
+  </section>
+
+  <section>
+    <h2>Set up PC A</h2>
+    <ol class="steps">
+      <li><div><p>Find PC A's address: run <code>ipconfig</code> and note the IPv4 address (for example <code>192.168.1.20</code>). Below, <b>PC-A-IP</b> means this address. Under <b>Settings → Network → Properties</b>, make sure the network profile is <b>Private</b>.</p></div></li>
+      <li><div><p>Open <b>PowerShell as administrator</b> in the repository folder and start the trial server with its network relay:</p>
+        <div class="cmd"><pre>powershell -ExecutionPolicy Bypass -File tools\pos-store-hub\trial\start-trial-server.ps1 -Lan</pre><button type="button">Copy</button></div>
+        <p>Two windows open: <b>TRIAL backend 8081</b> and <b>TRIAL internet</b>. Wait for the script to print <i>Trial server: Retail http://localhost:8090/</i>.</p></div></li>
+      <li><div><p>Run <b>BillBullStoreHubSetup-0.1.0.exe</b>. Keep both tasks ticked (firewall and start with Windows) and name the hub <code>Trial shop hub</code>. At the end, Notepad shows the hub's public key. Keep it open.</p></div></li>
+      <li><div><p>In a browser on PC A, open <code>http://localhost:8090/</code> and sign in as <code>admin</code>. Go to <b>Customers &amp; Sales → Offline Sales Review → Store hubs → Manage</b>. Enter the name <code>Trial shop hub</code>, paste the public key and choose <b>Add hub</b>.</p></div></li>
+      <li><div><p>Copy the <code>BillBullStoreHub enroll …</code> command the screen shows. Open <b>Start → BillBull Store Hub → Store Hub command prompt</b>, accept the admin prompt, paste the command and press Enter. It prints <i>Enrolled.</i></p></div></li>
+      <li><div><p>Install the till on PC A with <b>BillBullPOS-Setup-0.3.0.exe</b>. On first run, enter the server address <code>http://localhost:8090</code>.</p></div></li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Set up PC B</h2>
+    <ol class="steps">
+      <li><div><p>Make sure the network profile is <b>Private</b>. Then, in <b>PowerShell as administrator</b>, point PC B's <code>localhost:8090</code> at PC A. A till only works offline from a localhost or https address, which is why this relay is needed.</p>
+        <div class="cmd"><pre>netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=8090 connectaddress=PC-A-IP connectport=8091</pre><button type="button">Copy</button></div>
+        <p>Replace <b>PC-A-IP</b> with the address from PC A step 1. To check it, open <code>http://localhost:8090/pos/</code> in a browser on PC B; the till sign-in should appear.</p></div></li>
+      <li><div><p>Install the till with <b>BillBullPOS-Setup-0.3.0.exe</b>. On first run, enter the server address <code>http://localhost:8090</code>.</p></div></li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Prepare each till</h2>
+    <p class="lede">Do these steps on Till A (signed in as <code>admin</code>) and on Till B (signed in as <code>cashier1@test.com</code>).</p>
+    <ol class="steps">
+      <li><div><p>Sign in. A new PC registers itself as a new terminal. If it asks, choose <b>Register as New Terminal</b>.</p></div></li>
+      <li><div><p>On Till B, enabling offline needs an administrator, so sign in as <code>admin</code> first. Open the cloud button on the left rail (<b>Offline selling</b>) and choose <b>Enable offline on this till</b>. On Till B, then sign out and sign in as <code>cashier1@test.com</code>.</p></div></li>
+      <li><div><p>Open a session (opening cash 0 is fine). In <b>Offline selling</b>, <b>Offline authorisation</b> shows <i>Valid until …</i>, and <b>Catalogue</b> shows a number of items. If it doesn't, choose <b>Prepare now</b>.</p></div></li>
+      <li><div><p>On PC A, open <b>Start → BillBull Store Hub → New till pairing code</b>. A code is good for one till for 10 minutes. On the till, under <b>Store hub</b> in <b>Offline selling</b>, enter <b>PC-A-IP</b> and the code, then choose <b>Pair with store hub</b>. Use a new code for the second till.</p></div></li>
+    </ol>
+  </section>
+
+  <div class="tools" role="toolbar" aria-label="Results">
+    <button type="button" id="copy">Copy results</button>
+    <button type="button" class="ghost" id="reset">Clear ticks</button>
+    <span class="tally" id="tally">0 pass · 0 fail · 12 open</span>
+    <span id="copied" role="status"></span>
+  </div>
+
+  <section id="tests">
+    <h2>Tests, in this order</h2>
+
+    <article class="test" data-id="T1"><header><span class="id">T1</span><h3>Both tills are paired</h3></header>
+      <p>Open <b>Start → BillBull Store Hub → Hub status</b> on PC A.</p>
+      <p class="expect"><b>Expect:</b> <code>pairedTills</code> lists both terminals, and <code>snapshotAt</code> is within the last 2 minutes. On each till, <b>Store hub</b> shows <i>connected</i> and <b>Sales not yet copied</b> shows 0.</p>
+    </article>
+
+    <article class="test" data-id="T2"><header><span class="id">T2</span><h3>Cut the internet</h3></header>
+      <p>On PC A, close the <b>TRIAL internet</b> window. Leave the backend window open.</p>
+      <p class="expect"><b>Expect:</b> within about a minute, both tills show <b>Connection: OFFLINE — server unreachable</b>, and <b>Store hub</b> still shows <i>connected</i>. The hub log (<b>Start → Hub log</b>) shows <i>cloud sync failed</i> once.</p>
+    </article>
+
+    <article class="test" data-id="T3"><header><span class="id">T3</span><h3>Till A sells offline, and the hub gets a copy</h3></header>
+      <p>On Till A, sell 1 × <code>08747</code> for cash.</p>
+      <p class="expect"><b>Expect:</b> the screen says <i>SAVED OFFLINE — PENDING SYNC · ref OFF-…</i>, and <b>Sales not yet copied</b> shows 0 within a few seconds. Hub status shows 1 copy waiting. Note the ref here.</p>
+    </article>
+
+    <article class="test" data-id="T4"><header><span class="id">T4</span><h3>Till B sells offline, and the hub counts it</h3></header>
+      <p>On Till B, sell 1 × <code>08747</code> for cash.</p>
+      <p class="expect"><b>Expect:</b> the sale is saved offline and copied. The hub now counts 1 left.</p>
+    </article>
+
+    <article class="test" data-id="T5"><header><span class="id">T5</span><h3>Till A cannot oversell, but can take the last unit</h3></header>
+      <p>On Till A, try to sell 2 × <code>08747</code>. Then change the quantity to 1 and sell.</p>
+      <p class="expect"><b>Expect:</b> 2 is refused with <i>Store hub: only 1 of 1 GANG 1 WAY SCHINEIDER WHITE left in the shop.</i> and nothing is saved. Selling 1 then succeeds.</p>
+    </article>
+
+    <article class="test" data-id="T6"><header><span class="id">T6</span><h3>Till B is refused the unit that is gone</h3></header>
+      <p>On Till B, try to sell 1 × <code>08747</code>.</p>
+      <p class="expect"><b>Expect:</b> refused with <i>Store hub: only 0 of … left in the shop.</i> Pending sync on Till B stays at 1.</p>
+    </article>
+
+    <article class="test" data-id="T7"><header><span class="id">T7</span><h3>The hub is unreachable: Till B keeps selling</h3></header>
+      <p>Unplug PC B's network cable or turn off its Wi-Fi. On Till B, sell 1 of <b>any other item</b>. Then reconnect PC B.</p>
+      <p class="expect"><b>Expect:</b> the sale is saved, and the till shows <i>Store hub unavailable. Sales continue on this till.</i> <b>Sales not yet copied</b> shows 1, then 0 within about a minute of reconnecting.</p>
+    </article>
+
+    <article class="test" data-id="T8"><header><span class="id">T8</span><h3>A till is "lost" before the internet returns</h3></header>
+      <p>Close the till app on PC B (Alt+F4, choose Leave). Then, in administrator PowerShell on PC A, restore the internet:</p>
+      <div class="cmd"><pre>powershell -ExecutionPolicy Bypass -File tools\pos-store-hub\trial\start-trial-server.ps1 -InternetOnly</pre><button type="button">Copy</button></div>
+      <p class="expect"><b>Expect:</b> within a minute, the hub log shows <i>cloud reachable again</i> and <i>deposited … sale copies</i>. Till A goes online and syncs its 2 sales, each to an invoice. In Retail, <b>Offline Sales Review</b> lists Till B's 2 sales as <i>copy from store hub</i>, received and <b>not posted</b>.</p>
+    </article>
+
+    <article class="test" data-id="T9"><header><span class="id">T9</span><h3>Post one copy from Retail</h3></header>
+      <p>In <b>Offline Sales Review</b>, open Till B's <code>08747</code> sale, choose <b>Post</b> and give a reason (for example, "till lost in trial").</p>
+      <p class="expect"><b>Expect:</b> <i>posted as invoice …</i>. Note the invoice number here.</p>
+    </article>
+
+    <article class="test" data-id="T10"><header><span class="id">T10</span><h3>Till B comes back: no double posting</h3></header>
+      <p>Start the till app on PC B again and sign in as <code>cashier1@test.com</code>.</p>
+      <p class="expect"><b>Expect:</b> Till B syncs. The <code>08747</code> sale shows the <b>same invoice number</b> as in T9, and the other-item sale posts normally. No sale gets a second invoice or a second payment. <b>Pending sync</b> drops to 0 on both tills.</p>
+    </article>
+
+    <article class="test" data-id="T11"><header><span class="id">T11</span><h3>The numbers add up</h3></header>
+      <p>In Retail, check the stock of <code>08747</code> and today's invoices for both terminals.</p>
+      <p class="expect"><b>Expect:</b> <code>08747</code> stock is 0 (3 sold, never 4). There are exactly 4 offline invoices: 2 from Till A and 2 from Till B. Hub status shows 0 copies waiting within a few minutes.</p>
+    </article>
+
+    <article class="test" data-id="T12"><header><span class="id">T12</span><h3>The hub survives a restart</h3></header>
+      <p>Restart PC A and don't sign in. From PC B, open <code>https://PC-A-IP:19780/health</code> in a browser and accept the certificate warning.</p>
+      <p class="expect"><b>Expect:</b> the page shows <code>{"ok":true,"product":"billbull-store-hub",…}</code>, so the hub started at boot. After you sign in on PC A, Till A still shows <i>connected</i> without pairing again. (Start the trial server again before using the tills online.)</p>
+    </article>
+  </section>
+
+  <section>
+    <h2>If something goes wrong</h2>
+    <div class="tablewrap"><table>
+      <tr><th>You see</th><th>Check</th></tr>
+      <tr><td>The till can't pair: "That machine does not know the pairing code"</td><td>The code expired or was already used, or the address is wrong. Get a new code and check <b>PC-A-IP</b>.</td></tr>
+      <tr><td>The till shows "Store hub unavailable" while PC B is connected</td><td>The network is <b>Public</b> on PC A, or the firewall task was unticked. Re-run the hub setup with the task ticked.</td></tr>
+      <tr><td>The PC B till page doesn't load</td><td>Run <code>netsh interface portproxy show all</code> on PC B. On PC A, the script must have been started with <code>-Lan</code> as administrator.</td></tr>
+      <tr><td>No authorisation ("Offline authorisation: none")</td><td>A session must be open on that till, and the business day must be open. Choose <b>Prepare now</b>.</td></tr>
+      <tr><td>Anything else</td><td>Copy the hub log, the backend window's last lines and the till's <b>Offline selling</b> panel text.</td></tr>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Afterwards</h2>
+    <ul>
+      <li>PC B: run <code>netsh interface portproxy delete v4tov4 listenaddress=127.0.0.1 listenport=8090</code> as administrator, then uninstall BillBull POS if you want.</li>
+      <li>PC A: close both TRIAL windows. Then run <code>start-trial-server.ps1 -StopLan</code> as administrator, and uninstall BillBull Store Hub (its data folder <code>%ProgramData%\BillBullStoreHub</code> is kept: delete it by hand to start fresh).</li>
+      <li>When you no longer need it, drop the trial database <code>billbull_hub_trial_20261130</code>.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Results to paste back</h2>
+    <textarea id="out" readonly aria-label="Results text"></textarea>
+  </section>
+</main>
+
+<script>
+(function () {
+  const KEY = 'storehub-trial-results';
+  let state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { state = {}; }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* per-viewer only */ } };
+  const tests = Array.from(document.querySelectorAll('.test'));
+
+  tests.forEach((t) => {
+    const id = t.dataset.id;
+    const row = document.createElement('div');
+    row.className = 'verdict';
+    row.innerHTML = '<button type="button" data-set="pass" aria-pressed="false">Pass</button>' +
+      '<button type="button" data-set="fail" aria-pressed="false">Fail</button>' +
+      '<input type="text" id="note-' + id + '" aria-label="Note for ' + id + '" placeholder="Note (ref, invoice no., what you saw)">';
+    t.appendChild(row);
+    const input = row.querySelector('input');
+    input.value = (state[id] && state[id].note) || '';
+    input.addEventListener('input', () => { state[id] = { ...(state[id] || {}), note: input.value }; save(); render(); });
+    row.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+      const cur = state[id] && state[id].v;
+      state[id] = { ...(state[id] || {}), v: cur === b.dataset.set ? '' : b.dataset.set };
+      save(); render();
+    }));
+  });
+
+  function render() {
+    let pass = 0, fail = 0;
+    const lines = ['Store hub two-PC trial (' + new Date().toLocaleString() + ')'];
+    tests.forEach((t) => {
+      const id = t.dataset.id;
+      const s = state[id] || {};
+      t.dataset.v = s.v || '';
+      t.querySelectorAll('.verdict button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.set === s.v)));
+      if (s.v === 'pass') pass++; if (s.v === 'fail') fail++;
+      lines.push(id + ' ' + (s.v ? s.v.toUpperCase() : 'NOT RUN') + ' - ' + t.querySelector('h3').textContent + (s.note ? ' | ' + s.note : ''));
+    });
+    document.getElementById('tally').textContent = pass + ' pass · ' + fail + ' fail · ' + (tests.length - pass - fail) + ' open';
+    document.getElementById('out').value = lines.join('\n');
+  }
+
+  document.getElementById('copy').addEventListener('click', () => {
+    const out = document.getElementById('out');
+    const done = (msg) => { document.getElementById('copied').textContent = msg; };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(out.value).then(() => done('Copied.'), () => { out.select(); done('Selected below: press Ctrl+C.'); });
+    } else { out.select(); done('Selected below: press Ctrl+C.'); }
+  });
+  document.getElementById('reset').addEventListener('click', () => {
+    state = {}; save();
+    document.querySelectorAll('.verdict input').forEach((i) => { i.value = ''; });
+    render();
+  });
+  document.querySelectorAll('.cmd button').forEach((b) => b.addEventListener('click', () => {
+    const text = b.previousElementSibling.textContent;
+    const ok = () => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, () => {});
+  }));
+  render();
+})();
+</script>

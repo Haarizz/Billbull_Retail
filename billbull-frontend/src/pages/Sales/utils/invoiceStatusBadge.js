@@ -39,7 +39,7 @@ export function getInvoiceStatusBadge(statusVal, inv = null) {
         case 'POSTED':
             return { label: 'Posted', colorClasses: `bg-purple-100 text-purple-700 ${BADGE_BASE}` };
         case 'CANCELLED':
-            return { label: 'Cancelled', colorClasses: `bg-slate-200 text-slate-600 ${BADGE_BASE}` };
+            return { label: 'Cancelled', colorClasses: `bg-red-100 text-red-700 ${BADGE_BASE}` };
         default:
             return { label: statusVal || 'Draft', colorClasses: `bg-slate-100 text-slate-600 ${BADGE_BASE}` };
     }

@@ -120,9 +120,13 @@ public class DeliveryNoteController {
         service.delete(id);
     }
 
+    // Dispatch / deliver / cancel move stock and (on delivery) post revenue and COGS, so they
+    // need the same edit permission as changing the note; previously any signed-in user could.
+
     @PostMapping("/{id}/dispatch")
     @PreAuthorize("isAuthenticated()")
     public DeliveryNoteResponse dispatch(@PathVariable Long id) {
+        modulePermissionService.requireCanEdit(MODULE);
         return service.markDispatched(id);
     }
 
@@ -130,8 +134,10 @@ public class DeliveryNoteController {
     @PreAuthorize("isAuthenticated()")
     public DeliveryNoteResponse deliver(
             @PathVariable Long id,
-            @RequestParam(required = false) String receivedBy) {
-        return service.markDelivered(id, receivedBy);
+            @RequestParam(required = false) String receivedBy,
+            @RequestParam(required = false) String remarks) {
+        modulePermissionService.requireCanEdit(MODULE);
+        return service.markDelivered(id, receivedBy, remarks);
     }
 
     @PostMapping("/{id}/advance-status")
@@ -139,13 +145,24 @@ public class DeliveryNoteController {
     public DeliveryNoteResponse advanceStatus(
             @PathVariable Long id,
             @RequestParam(required = false) String receivedBy) {
+        modulePermissionService.requireCanEdit(MODULE);
         return service.advanceStatus(id, receivedBy);
     }
 
+    /** Cancels a note. A reason is required (400 without one); an already-cancelled note is 409. */
     @PostMapping("/{id}/cancel")
     @PreAuthorize("isAuthenticated()")
-    public DeliveryNoteResponse cancel(@PathVariable Long id) {
-        return service.cancel(id);
+    public DeliveryNoteResponse cancel(@PathVariable Long id, @RequestBody(required = false) RemarksRequest request) {
+        modulePermissionService.requireCanEdit(MODULE);
+        String reason = request != null ? request.remarks : null;
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("A reason is required to cancel a delivery note.");
+        }
+        return service.cancel(id, reason);
+    }
+
+    public static class RemarksRequest {
+        public String remarks;
     }
 
     @PostMapping("/{dnId}/items/{itemId}/batch-selection")

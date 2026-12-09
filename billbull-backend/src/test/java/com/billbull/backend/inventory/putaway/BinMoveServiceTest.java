@@ -146,6 +146,49 @@ class BinMoveServiceTest {
     }
 
     @Test
+    void aWarehouseLevelReservationDoesNotPinStockInTheReceivingBin() {
+        // A sales order reserves 5 of the warehouse's stock. BinStockService shares that claim out
+        // to the smallest bin that can hold it, which is often RECEIVING, so the row shows 5
+        // reserved. None of it is held in this bin, and the move keeps the warehouse total.
+        product(1L, "A1");
+        stock(500L, row(1L, "A1", null, null, 5, 5, 0));
+
+        BinMoveDtos.MoveResponse res = service.move(request(line(1L, null, null, 5, 500L, 102L, false)), "keeper");
+
+        assertEquals(BinMove.TYPE_PUTAWAY, res.moveType());
+        List<StockMovement> rows = savedMovements(2);
+        assertEquals(-5, rows.get(0).getQuantity().intValue());
+        assertEquals(5, rows.get(1).getQuantity().intValue());
+    }
+
+    @Test
+    void onlyTheBinHeldPartOfAMixedReservationBlocks() {
+        // 10 on hand: 3 on a delivery note naming this bin, plus 4 of a sales order shared here.
+        product(1L, "A1");
+        stock(500L, row(1L, "A1", null, null, 10, 7, 3));
+
+        assertThrows(IllegalStateException.class,
+                () -> service.move(request(line(1L, null, null, 8, 500L, 102L, false)), "keeper"));
+        service.move(request(line(1L, null, null, 7, 500L, 102L, false)), "keeper");
+        savedMovements(2);
+    }
+
+    @Test
+    void pendingPutawayOffersStockOnlyAWarehouseClaimTouches() {
+        Product a = product(1L, "A1");
+        when(binStockService.getStockByBin(500L)).thenReturn(List.of(row(1L, "A1", null, null, 6, 6, 0)));
+        when(stockMovementRepository.findFirstInboundDatesByBin(500L)).thenReturn(List.of());
+        when(productRepository.findAllById(any())).thenReturn(List.of(a));
+        when(receivingLocationService.effectiveMode(main))
+                .thenReturn(com.billbull.backend.inventory.warehouse.LocationControlMode.BIN_MANAGED);
+
+        BinMoveDtos.BinStockRow r = service.pendingPutaway(7L).rows().get(0);
+
+        assertEquals(0, r.reservedQuantity());
+        assertEquals(6, r.availableQuantity());
+    }
+
+    @Test
     void twoLinesCannotSpendTheSameStockTwice() {
         product(1L, "A1");
         stock(500L, row(1L, "A1", null, null, 5, 0));
@@ -328,8 +371,16 @@ class BinMoveServiceTest {
         return p;
     }
 
+    /** A bin row whose reserved units are all held in this bin (e.g. a delivery note naming it). */
     private static BinStockResponse row(Long productId, String code, String batch, String serial, int qty, int reserved) {
+        return row(productId, code, batch, serial, qty, reserved, reserved);
+    }
+
+    /** {@code reserved} = what BinStockService shows; {@code pinned} = the part held in this bin. */
+    private static BinStockResponse row(Long productId, String code, String batch, String serial, int qty,
+            int reserved, int pinned) {
         BinStockResponse r = new BinStockResponse();
+        r.setBinPinnedReservedQuantity(pinned);
         r.setId(productId);
         r.setProductCode(code);
         r.setBatchNumber(batch != null ? batch : "-");

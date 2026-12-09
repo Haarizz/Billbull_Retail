@@ -9,6 +9,16 @@ public class ProductAggregateRequest {
     private ProductTax tax;
     private ProductInventoryPolicy inventory;
     private List<ProductBranchPricing> branchPrices;
+    /** Create only, optional: see ProductOpeningStockService. Ignored by update. */
+    private ProductOpeningStockRequest openingStock;
+
+    public ProductOpeningStockRequest getOpeningStock() {
+        return openingStock;
+    }
+
+    public void setOpeningStock(ProductOpeningStockRequest openingStock) {
+        this.openingStock = openingStock;
+    }
 	public Product getProduct() {
 		return product;
 	}

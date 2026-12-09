@@ -33,9 +33,12 @@ public class DatabaseFixConfig {
                 // 2. Fix sales_orders_status_check — must mirror SalesOrderStatus enum exactly.
                 //    PARTIALLY_DELIVERED was missing, breaking SO status sync after a DN.
                 //    CANCELLED added for SO cancellation flow.
+                //    Built from the enum: the hand-written list had drifted (it lacked FULLY_PAID,
+                //    so an order whose advance covered the total failed to save).
                 updateStatusConstraint(jdbcTemplate, "sales_orders", "sales_orders_status_check",
-                        List.of("DRAFT", "CONFIRMED", "PARTIALLY_PAID", "PARTIALLY_DELIVERED",
-                                "INVOICED", "DELIVERED", "DISPATCHED", "CANCELLED"));
+                        java.util.Arrays.stream(com.billbull.backend.sales.salesorder.SalesOrderStatus.values())
+                                .map(Enum::name)
+                                .toList());
 
                 // 3. Fix stock_movements source_type check to include STOCK_TAKE (BB-019)
                 //    and STOCK_TAKE_BATCH (per-batch ledger entries posted on approval)
@@ -54,6 +57,16 @@ public class DatabaseFixConfig {
                 //    JournalEntryService uses: Draft, Submitted, Approved, Rejected, Voided, Posted, PENDING_APPROVAL
                 updateStatusConstraint(jdbcTemplate, "journal_entries", "journal_entries_status_check",
                         List.of("Draft", "Submitted", "Approved", "Rejected", "Voided", "Posted", "PENDING_APPROVAL"));
+
+                // 5. Goods Return Voucher: status and the purchase document-number type are enum
+                //    columns whose Hibernate-generated CHECKs predate POSTED/REVERSED and GRV.
+                updateStatusConstraint(jdbcTemplate, "purchase_returns", "purchase_returns_status_check",
+                        java.util.Arrays.stream(com.billbull.backend.purchase.returns.PurchaseReturnStatus.values())
+                                .map(Enum::name).toList());
+                updateColumnConstraint(jdbcTemplate, "purchase_document_number_settings",
+                        "purchase_document_number_settings_document_type_check", "document_type",
+                        java.util.Arrays.stream(com.billbull.backend.purchase.settings.PurchaseDocumentType.values())
+                                .map(Enum::name).toList());
 
                 System.out.println("Database constraints updated successfully.");
             } catch (Exception e) {

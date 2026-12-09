@@ -62,6 +62,10 @@ public class SecurityConfig {
                         // Customer-facing document links sent on WhatsApp (/d/:token): the 256-bit
                         // link token is the credential; DocumentShareLinkService checks it.
                         .requestMatchers("/api/public/documents/**").permitAll()
+                        // Store hub deposit and stock snapshot: no JWT; PosStoreHubService verifies the
+                        // enrolled hub's request signature. Only these exact paths; managing hubs needs a user.
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/pos/offline/hub/deposits",
+                                "/api/pos/offline/hub/snapshot").permitAll()
                         // Control-plane agent: HMAC-signed by PlatformAgentAuthFilter, never a tenant JWT.
                         .requestMatchers("/api/platform", "/api/platform/**").hasRole("PLATFORM_AGENT")
                         .anyRequest().authenticated())

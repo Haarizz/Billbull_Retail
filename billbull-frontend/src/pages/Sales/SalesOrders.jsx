@@ -59,6 +59,7 @@ import { getImageUrl } from '@billbull/shared/utils/urlUtils';
 import { getDefaultProductUnit, resolveUnitAmount } from '../../utils/unitPricing';
 import { getStockAvailability } from '@billbull/shared/api/stockAvailabilityApi';
 import { getSalesSettings } from '@billbull/shared/api/salesSettingsApi';
+import { salesCostDisplay } from '@billbull/shared/utils/costCode';
 import { getSalespersons } from '@billbull/shared/api/employeeApi';
 import billBullLogo from '@billbull/shared/assets/billBullLogo.png';
 import { useCompany } from '@billbull/shared/context/CompanyContext';
@@ -100,6 +101,7 @@ import ExportDropdown from '../../components/common/ExportDropdown';
 import DateFilter from '../../components/common/DateFilter';
 import { exportToExcel, exportToPDF } from '@billbull/shared/utils/exportUtils';
 import CurrencyAmount from '@billbull/shared/components/CurrencyAmount';
+import CostValue from '@billbull/shared/components/CostValue';
 import { formatCurrencyDisplay, resolveCurrencyDisplayCode } from '@billbull/shared/utils/countryCurrencyOptions';
 import { getListSerialNumber, withListSerialNumbers } from '../../utils/serialNumbering';
 import TableSkeleton from '../../components/common/TableSkeleton';
@@ -444,7 +446,7 @@ const SalesOrders = () => {
   const [attachmentFile, setAttachmentFile] = useState(null);
 
   // Locking Logic
-  const isLocked = status === 'INVOICED';
+  const isLocked = status === 'INVOICED' || status === 'CANCELLED'; // a cancelled order is closed (the server refuses edits)
 
   // Customer-specific prices (Pricing Phase 2): lines added from the product master follow the
   // customer's negotiated price → their default level → the default price, valid on the order
@@ -1853,6 +1855,9 @@ const SalesOrders = () => {
     } else if (s === 'PARTIALLY_PAID') {
       styles = "bg-purple-50 border-purple-200 text-purple-700";
       label = "Partially Paid";
+    } else if (s === 'CANCELLED') {
+      styles = "bg-red-50 border-red-200 text-red-700";
+      label = "Cancelled";
     } else if (s === 'FULLY_PAID') {
       styles = "bg-emerald-100 border-emerald-300 text-emerald-800";
       label = "Fully Paid";
@@ -1883,6 +1888,7 @@ const SalesOrders = () => {
         actionLabel="Add to Order"
         mode="sales"
         salesItemPricePolicy={salesSettings?.salesItemPricePolicy}
+        costDisplay={salesCostDisplay(salesSettings)}
       />
 
       {/* ✅ STOCK AVAILABILITY MODAL */}
@@ -2151,6 +2157,7 @@ const SalesOrders = () => {
                   <option value="DELIVERED">Delivered</option>
                   <option value="DISPATCHED">Dispatched</option>
                   <option value="INVOICED">Invoiced</option>
+                  <option value="CANCELLED">Cancelled</option>
                 </select>
                 {canExport('sales.order') && (
                   <ExportDropdown
@@ -2349,6 +2356,7 @@ const SalesOrders = () => {
           onOpenEmailModal={(order) => handlePreviewEmail(order)}
           onRecordPayment={(order) => handlePreviewRecordAdvance(order)}
           onPrintVoucher={(receipt, order) => handlePreviewPrintVoucher(receipt, order)}
+          onChanged={() => fetchSalesOrders()}
         />
       )}
 
@@ -3125,16 +3133,19 @@ const SalesOrders = () => {
                 </div>
                 <div className="flex justify-between text-slate-600">
                   <span>Total Cost</span>
-                  <CurrencyAmount value={totalCost} currency={orderCurrency} className="font-medium" />
+                  <CostValue value={totalCost} display={salesCostDisplay(salesSettings)} currency={orderCurrency} className="font-medium" />
                 </div>
                 <div className="flex justify-between text-slate-600">
                   <span>Profit</span>
-                  <CurrencyAmount value={profit} currency={orderCurrency} className={`font-medium ${profit >= 0 ? 'text-emerald-600' : 'text-red-500'}`} />
+                  <CostValue value={profit} display={salesCostDisplay(salesSettings)} currency={orderCurrency} className={`font-medium ${profit >= 0 ? 'text-emerald-600' : 'text-red-500'}`} />
                 </div>
-                <div className="flex justify-between items-center border-t border-slate-100 pt-2 mt-2">
-                  <span className="font-bold text-slate-800">Margin %</span>
-                  <span className={`font-bold ${marginPercent >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>{marginPercent.toFixed(1)}%</span>
-                </div>
+                {/* Cost Code: Margin % would give the cost away next to the sell total, so it is dropped. */}
+                {salesCostDisplay(salesSettings).mode === 'NORMAL' && (
+                  <div className="flex justify-between items-center border-t border-slate-100 pt-2 mt-2">
+                    <span className="font-bold text-slate-800">Margin %</span>
+                    <span className={`font-bold ${marginPercent >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>{marginPercent.toFixed(1)}%</span>
+                  </div>
+                )}
                 <p className="text-[10px] text-slate-400 mt-2 leading-tight">
                   Margin is visible to internal roles only and is not printed or shared with customers.
                 </p>
@@ -3199,7 +3210,7 @@ const SalesOrders = () => {
                   </button>
                 </>
               )}
-              {status !== 'INVOICED' && status !== 'DRAFT' && (
+              {status !== 'INVOICED' && status !== 'DRAFT' && status !== 'CANCELLED' && (
                 <button
                   onClick={handleOpenPaymentModal}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded text-xs font-bold hover:bg-slate-50 transition-colors shadow-sm"

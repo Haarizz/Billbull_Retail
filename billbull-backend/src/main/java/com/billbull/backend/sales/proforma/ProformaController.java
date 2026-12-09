@@ -127,9 +127,14 @@ public class ProformaController {
         return service.issue(id);
     }
 
+    /** Body {@code {"remarks": "..."}}: the reason is required (400 without one). */
     @PostMapping("/{id}/cancel")
-    public ProformaResponse cancel(@PathVariable Long id) {
+    public ProformaResponse cancel(@PathVariable Long id, @RequestBody(required = false) RemarksRequest body) {
         modulePermissionService.requireCanEdit(MODULE);
-        return service.cancel(id);
+        return service.cancel(id, body != null ? body.remarks : null);
+    }
+
+    public static class RemarksRequest {
+        public String remarks;
     }
 }

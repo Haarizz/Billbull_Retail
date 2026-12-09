@@ -302,6 +302,65 @@ public class SalesReturn  implements com.billbull.backend.common.ownership.Owned
     public String getReversalReason() { return reversalReason; }
     public void setReversalReason(String reversalReason) { this.reversalReason = reversalReason; }
 
+    // ----- Workflow stamps (V171) ---------------------------------------------------
+    // Written only by the service's transitions (updateStatus / cancel / reopen); a save never
+    // takes them from the request body — see copyWorkflowStampsFrom.
+
+    /** Who approved (posted) the return. Not the supervisor sign-off — that is authorizedBy*. */
+    @Column(name = "approved_by", length = 150)
+    private String approvedBy;
+
+    @Column(name = "approved_at")
+    private java.time.LocalDateTime approvedAt;
+
+    @Column(name = "approval_remarks", length = 1000)
+    private String approvalRemarks;
+
+    @Column(name = "cancelled_by", length = 150)
+    private String cancelledBy;
+
+    @Column(name = "cancelled_at")
+    private java.time.LocalDateTime cancelledAt;
+
+    @Column(name = "cancellation_reason", length = 1000)
+    private String cancellationReason;
+
+    public String getApprovedBy() { return approvedBy; }
+    public void setApprovedBy(String approvedBy) { this.approvedBy = approvedBy; }
+    public java.time.LocalDateTime getApprovedAt() { return approvedAt; }
+    public void setApprovedAt(java.time.LocalDateTime approvedAt) { this.approvedAt = approvedAt; }
+    public String getApprovalRemarks() { return approvalRemarks; }
+    public void setApprovalRemarks(String approvalRemarks) { this.approvalRemarks = approvalRemarks; }
+    public String getCancelledBy() { return cancelledBy; }
+    public void setCancelledBy(String cancelledBy) { this.cancelledBy = cancelledBy; }
+    public java.time.LocalDateTime getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(java.time.LocalDateTime cancelledAt) { this.cancelledAt = cancelledAt; }
+    public String getCancellationReason() { return cancellationReason; }
+    public void setCancellationReason(String cancellationReason) { this.cancellationReason = cancellationReason; }
+
+    /**
+     * Replaces every server-owned workflow field with {@code source}'s (null clears them all).
+     * Used by save so a request body can neither wipe nor forge who approved, authorized,
+     * cancelled or reversed a return.
+     */
+    public void copyWorkflowStampsFrom(SalesReturn source) {
+        boolean has = source != null;
+        this.approvedBy = has ? source.approvedBy : null;
+        this.approvedAt = has ? source.approvedAt : null;
+        this.approvalRemarks = has ? source.approvalRemarks : null;
+        this.cancelledBy = has ? source.cancelledBy : null;
+        this.cancelledAt = has ? source.cancelledAt : null;
+        this.cancellationReason = has ? source.cancellationReason : null;
+        this.authorizedByUserId = has ? source.authorizedByUserId : null;
+        this.authorizedByUsername = has ? source.authorizedByUsername : null;
+        this.authorizedAt = has ? source.authorizedAt : null;
+        // authorizationReason is deliberately NOT copied: the screen sends it on save as an
+        // advisory hint (RETURN_WINDOW_EXPIRED is read from it by the authorization gate).
+        this.reversedAt = has ? source.reversedAt : null;
+        this.reversedBy = has ? source.reversedBy : null;
+        this.reversalReason = has ? source.reversalReason : null;
+    }
+
     /**
      * The credit voucher issued by this return, populated only in the response to the approval
      * that created it. Transient — the voucher is its own persisted entity, linked back by

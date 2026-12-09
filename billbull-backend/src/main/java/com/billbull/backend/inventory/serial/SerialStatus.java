@@ -5,5 +5,7 @@ public enum SerialStatus {
     RESERVED,
     SOLD,
     RETURNED,
-    DEFECTIVE
+    DEFECTIVE,
+    /** Sent back to the vendor on a Goods Return Voucher; no longer in stock. */
+    RETURNED_TO_VENDOR
 }

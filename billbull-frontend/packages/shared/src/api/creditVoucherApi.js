@@ -52,3 +52,15 @@ export const cancelCreditVoucher = async (voucherId, reason) => {
     const res = await api.post(`${BASE_URL}/${voucherId}/cancel`, { reason });
     return res.data;
 };
+
+/** The back-office voucher register: this branch's vouchers, newest first, searched and paged. */
+export const getCreditVouchersPage = async ({ page = 0, size = 30, search = "", status = "" } = {}) => {
+    const res = await api.get(BASE_URL, { params: { page, size, search, status } });
+    return res.data;
+};
+
+/** One voucher for the register's preview (branch-scoped: 403 for another branch's voucher). */
+export const getCreditVoucher = async (voucherId) => {
+    const res = await api.get(`${BASE_URL}/${voucherId}`);
+    return res.data;
+};

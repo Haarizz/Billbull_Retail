@@ -17,6 +17,7 @@ import com.billbull.backend.purchase.grn.GrnRepository;
 import com.billbull.backend.purchase.invoice.PurchaseInvoiceRepository;
 import com.billbull.backend.purchase.lpo.LpoRepository;
 import com.billbull.backend.purchase.payment.PaymentVoucherRepository;
+import com.billbull.backend.purchase.returns.PurchaseReturnRepository;
 
 @Service
 public class PurchaseDocumentNumberingService {
@@ -28,18 +29,21 @@ public class PurchaseDocumentNumberingService {
     private final GrnRepository grnRepository;
     private final PurchaseInvoiceRepository purchaseInvoiceRepository;
     private final PaymentVoucherRepository paymentVoucherRepository;
+    private final PurchaseReturnRepository purchaseReturnRepository;
 
     public PurchaseDocumentNumberingService(
             PurchaseDocumentNumberSettingRepository settingRepository,
             LpoRepository lpoRepository,
             GrnRepository grnRepository,
             PurchaseInvoiceRepository purchaseInvoiceRepository,
-            PaymentVoucherRepository paymentVoucherRepository) {
+            PaymentVoucherRepository paymentVoucherRepository,
+            PurchaseReturnRepository purchaseReturnRepository) {
         this.settingRepository = settingRepository;
         this.lpoRepository = lpoRepository;
         this.grnRepository = grnRepository;
         this.purchaseInvoiceRepository = purchaseInvoiceRepository;
         this.paymentVoucherRepository = paymentVoucherRepository;
+        this.purchaseReturnRepository = purchaseReturnRepository;
     }
 
     @Transactional
@@ -219,6 +223,7 @@ public class PurchaseDocumentNumberingService {
             case GRN -> grnRepository.findGrnNumbersByPrefix(prefix);
             case PURCHASE_INVOICE -> purchaseInvoiceRepository.findInvoiceNumbersByPrefix(prefix);
             case PAYMENT_VOUCHER -> paymentVoucherRepository.findVoucherNumbersByPrefix(prefix);
+            case GRV -> purchaseReturnRepository.findGrvNumbersByPrefix(prefix);
         };
     }
 
@@ -228,6 +233,7 @@ public class PurchaseDocumentNumberingService {
             case GRN -> grnRepository.existsByGrnNo(documentNumber);
             case PURCHASE_INVOICE -> purchaseInvoiceRepository.existsByInvoiceNumber(documentNumber);
             case PAYMENT_VOUCHER -> paymentVoucherRepository.existsByVoucherNumber(documentNumber);
+            case GRV -> purchaseReturnRepository.existsByGrvNumber(documentNumber);
         };
     }
 }

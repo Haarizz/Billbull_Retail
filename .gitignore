@@ -72,3 +72,6 @@ yarn-error.log*
 # ===========================
 k8s/**/secret.yaml
 k8s/**/values-*.secret.yaml
+tools/pos-store-hub/node_modules/
+tools/pos-store-hub/dist/
+tools/pos-store-hub/installer/output/

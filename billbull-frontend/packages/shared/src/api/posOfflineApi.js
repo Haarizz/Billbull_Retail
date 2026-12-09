@@ -21,6 +21,27 @@ export const getOfflineCatalog = async () => {
   return res.data;
 };
 
+export const getSignedOfflineCatalog = async () => {
+  const res = await api.get(`${BASE}/catalog/signed`, LIVE);
+  return res.data;
+};
+
+// Store hubs (administrator only): the server keeps each hub's public key.
+export const listStoreHubs = async () => {
+  const res = await api.get(`${BASE}/hubs`, LIVE);
+  return res.data;
+};
+
+export const enrolStoreHub = async ({ name, publicKeySpki }) => {
+  const res = await api.post(`${BASE}/hubs`, { name, publicKeySpki }, LIVE);
+  return res.data;
+};
+
+export const revokeStoreHub = async (hubId, reason) => {
+  const res = await api.post(`${BASE}/hubs/${encodeURIComponent(hubId)}/revoke`, { reason }, LIVE);
+  return res.data;
+};
+
 export const issueOfflineLease = async ({ terminalId, sessionId, catalogVersion }) => {
   const res = await api.post(`${BASE}/leases`, { terminalId, sessionId, catalogVersion }, LIVE);
   return res.data;
@@ -46,5 +67,31 @@ export const syncOfflineSales =async (records, { branchId } = {}) => {
   const headers = {};
   if (branchId != null) headers["X-Branch-Id"] = String(branchId);
   const res = await api.post(`${BASE}/sales`, { records }, { ...LIVE, headers, timeout: 60000 });
+  return res.data;
+};
+
+// Supervisor review of held / blocked offline sales. The server checks each record against the
+// request's branch, so the record's branch is sent explicitly.
+const branchHeaders = (branchId) => (branchId != null ? { "X-Branch-Id": String(branchId) } : {});
+
+export const getOfflineReviewQueue = async () => {
+  const res = await api.get(`${BASE}/sales/review`, LIVE);
+  return res.data;
+};
+
+export const getOfflineRecordStates = async (recordIds, { branchId } = {}) => {
+  const res = await api.post(`${BASE}/sales/states`, { recordIds }, { ...LIVE, headers: branchHeaders(branchId) });
+  return res.data;
+};
+
+export const postReviewedOfflineSale = async (recordId, reason, { branchId } = {}) => {
+  const res = await api.post(`${BASE}/sales/${encodeURIComponent(recordId)}/post`, { reason },
+    { ...LIVE, headers: branchHeaders(branchId), timeout: 60000 });
+  return res.data;
+};
+
+export const resolveReviewedOfflineSale = async (recordId, reason, { branchId } = {}) => {
+  const res = await api.post(`${BASE}/sales/${encodeURIComponent(recordId)}/resolve`, { reason },
+    { ...LIVE, headers: branchHeaders(branchId) });
   return res.data;
 };

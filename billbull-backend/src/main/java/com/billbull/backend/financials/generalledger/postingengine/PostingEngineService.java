@@ -184,6 +184,18 @@ public class PostingEngineService {
          */
         @Transactional
         public JournalEntry createJournalFromPurchaseInvoice(PurchaseInvoice invoice) {
+                return createJournalFromPurchaseInvoice(invoice, BigDecimal.ZERO);
+        }
+
+        /**
+         * @param grnClearingAlreadyReleased GRN Clearing already debited by Goods Return Vouchers
+         *        posted against the invoice's GRN before it was invoiced (GRN_CLEARING mode). The
+         *        invoice clears only what remains of the GRN accrual, so the returned goods are
+         *        not cleared twice. Ignored for invoices not raised against a GRN.
+         */
+        @Transactional
+        public JournalEntry createJournalFromPurchaseInvoice(PurchaseInvoice invoice,
+                        BigDecimal grnClearingAlreadyReleased) {
                 String ref = invoice.getInvoiceNumber();
                 { JournalEntry _dup = findDuplicate(ref); if (_dup != null) return _dup; }
 
@@ -209,6 +221,8 @@ public class PostingEngineService {
                         if (grn != null && grn.getGrandTotal() != null) {
                                 grnValue = grn.getGrandTotal();
                         }
+                        // Goods returned on a GRV before invoicing already released their share.
+                        grnValue = grnValue.subtract(nvl(grnClearingAlreadyReleased)).max(BigDecimal.ZERO);
                         BigDecimal piNetGoods = grandTotal.subtract(taxTotal).subtract(landedCost);
                         BigDecimal ppv        = piNetGoods.subtract(grnValue);
 
@@ -1539,6 +1553,46 @@ public class PostingEngineService {
                 return post(entry);
         }
 
+        /**
+         * Voucher withdrawn because the sales return that issued it is being reversed — the exact
+         * contra of {@link #createJournalFromCreditVoucherIssue}.
+         *
+         * <pre>
+         * Dr Credit Vouchers Issued (2061)  [amount]
+         * Cr Accounts Receivable    (1100)  [amount]
+         * </pre>
+         *
+         * <p>Not the cancellation entry above. The return reversal's own contra debits AR back
+         * ({@code Dr AR / Cr Revenue + VAT}), so the voucher leg has to take AR back down; crediting
+         * Sales Returns instead would leave AR overstated by the voucher amount and count the
+         * revenue twice.
+         */
+        @Transactional
+        public JournalEntry createJournalFromCreditVoucherReturnReversal(
+                        Long voucherId,
+                        String voucherNumber,
+                        String returnNumber,
+                        BigDecimal amount,
+                        LocalDate date,
+                        com.billbull.backend.settings.branch.Branch branch) {
+
+                String ref = TX_CREDIT_VOUCHER + "-REVERSE-" + voucherId;
+                { JournalEntry _dup = findDuplicate(ref); if (_dup != null) return _dup; }
+
+                if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) return null;
+
+                JournalEntry entry = createBaseEntry(date != null ? date : LocalDate.now(), ref,
+                                "Credit Voucher " + voucherNumber + " withdrawn: return " + returnNumber + " reversed",
+                                TX_CREDIT_VOUCHER, branch);
+
+                addLine(entry, "Credit Vouchers Issued", ACC_CREDIT_VOUCHER,
+                                "Withdraw store credit " + voucherNumber, amount, BigDecimal.ZERO);
+                addLine(entry, "Accounts Receivable", ACC_ACCOUNTS_RECEIVABLE,
+                                "Reverse voucher settlement of " + returnNumber, BigDecimal.ZERO, amount);
+
+                return post(entry);
+        }
+
         // =========================================================
         // CARD SETTLEMENT
         // =========================================================
@@ -1958,66 +2012,104 @@ public class PostingEngineService {
         }
 
         // =========================================================
-        // PURCHASE RETURN / DEBIT NOTE (PDF §11 / GAP-007)
+        // GOODS RETURN VOUCHER (GRV) / DEBIT NOTE (PDF §11 / GAP-007)
         // =========================================================
 
+        private static final String TX_GOODS_RETURN = "GRV";
+        /** Purchase price variance on returns: vendor credit price vs. inventory carrying cost. */
+        public static final String ACC_PPV_RETURNS = "5004";
+
         /**
-         * Posts the GL journal for an approved purchase return (Debit Note).
+         * Posts the GL journal for a posted Goods Return Voucher. Reference = the GRV number.
          *
-         * Dr Accounts Payable (2101) [grandTotal]            — reduces vendor liability
-         * Cr Inventory (1120)        [originalInventoryCost] — removes stock at original GRN receipt cost
-         * Cr/Dr PPV (5110)           [difference]            — absorbs price variance vs original cost
-         * Cr VAT Input (1130)        [taxTotal]              — reverses the input VAT claimed
+         * <pre>
+         * DEBIT_NOTE   (goods already invoiced):  Dr Accounts Payable [grandTotal]
+         * GRN_CLEARING (GRN not invoiced yet):    Dr GRN Clearing     [grandTotal]
+         *                                         Cr Inventory        [inventoryCost — carrying cost of the goods]
+         *                                         Cr VAT Input        [taxTotal — reverses the input VAT claimed]
+         *                                         Cr/Dr PPV Returns   [subTotal − inventoryCost]
+         * </pre>
          *
-         * @param purchaseReturn       the approved purchase return entity
-         * @param originalInventoryCost cost from the original GRN items; null = fall back to subTotal
+         * Inventory is always credited at the cost the goods were received at, never at the price
+         * the vendor credits; the difference is a purchase price variance (credit when the vendor
+         * credits more than carrying cost, debit when less).
          */
         @Transactional
-        public JournalEntry createJournalFromPurchaseReturn(
-                        com.billbull.backend.purchase.returns.PurchaseReturn purchaseReturn,
-                        BigDecimal originalInventoryCost) {
-
-                String ref = "DN-" + purchaseReturn.getDebitNoteNumber();
+        public JournalEntry createJournalFromGoodsReturn(com.billbull.backend.purchase.returns.PurchaseReturn grv) {
+                String ref = grv.getGrvNumber();
                 { JournalEntry _dup = findDuplicate(ref); if (_dup != null) return _dup; }
+                JournalEntry entry = buildGoodsReturnEntry(grv, ref, grv.getReturnDate(), false);
+                return entry == null ? null : post(entry);
+        }
 
-                BigDecimal taxTotal   = purchaseReturn.getTaxTotal()   != null ? purchaseReturn.getTaxTotal()   : BigDecimal.ZERO;
-                BigDecimal grandTotal = purchaseReturn.getGrandTotal() != null ? purchaseReturn.getGrandTotal() : BigDecimal.ZERO;
-                BigDecimal subTotal   = purchaseReturn.getSubTotal()   != null ? purchaseReturn.getSubTotal()   : BigDecimal.ZERO;
+        /** Mirror-image journal for a reversed GRV. Reference = "REV-" + GRV number. */
+        @Transactional
+        public JournalEntry reverseJournalFromGoodsReturn(com.billbull.backend.purchase.returns.PurchaseReturn grv,
+                        LocalDate reversalDate) {
+                String ref = "REV-" + grv.getGrvNumber();
+                { JournalEntry _dup = findDuplicate(ref); if (_dup != null) return _dup; }
+                JournalEntry entry = buildGoodsReturnEntry(grv, ref, reversalDate, true);
+                return entry == null ? null : post(entry);
+        }
 
-                if (grandTotal.compareTo(BigDecimal.ZERO) <= 0) {
-                        log.warn("[PostingEngine] Purchase Return {}: zero/null grandTotal — no journal created.", ref);
+        private JournalEntry buildGoodsReturnEntry(com.billbull.backend.purchase.returns.PurchaseReturn grv,
+                        String ref, LocalDate date, boolean reversal) {
+                BigDecimal taxTotal   = nvl(grv.getTaxTotal());
+                BigDecimal subTotal   = nvl(grv.getSubTotal());
+                BigDecimal grandTotal = subTotal.add(taxTotal);
+                BigDecimal inventoryCost = grv.getInventoryCost() != null ? grv.getInventoryCost() : subTotal;
+
+                if (grandTotal.signum() <= 0 && inventoryCost.signum() <= 0) {
+                        log.warn("[PostingEngine] GRV {}: zero value — no journal created.", ref);
                         return null;
                 }
 
-                // PDF §11: inventory credit must use original GRN receipt cost, not re-negotiated return price.
-                BigDecimal inventoryCost = (originalInventoryCost != null && originalInventoryCost.compareTo(BigDecimal.ZERO) > 0)
-                        ? originalInventoryCost : subTotal;
-                BigDecimal ppvVariance = subTotal.subtract(inventoryCost); // positive = debit PPV; negative = credit PPV
+                boolean clearing = grv.getSettlementMode()
+                                == com.billbull.backend.purchase.returns.GrvSettlementMode.GRN_CLEARING;
+                String narration = (reversal ? "Reversal of Goods Return Voucher " : "Goods Return Voucher ")
+                                + grv.getGrvNumber() + " - " + grv.getVendorName()
+                                + (grv.getSourceNumber() != null ? " (against " + grv.getSourceNumber() + ")" : "");
+                JournalEntry entry = createBaseEntry(date, ref, narration, TX_GOODS_RETURN, grv.getBranch());
 
-                JournalEntry entry = createBaseEntry(purchaseReturn.getReturnDate(), ref,
-                                "Purchase Return (Debit Note) " + purchaseReturn.getDebitNoteNumber(),
-                                TX_PURCHASE_INVOICE, purchaseReturn.getBranch());
-
-                addLine(entry, "Accounts Payable - " + purchaseReturn.getVendorName(), ACC_ACCOUNTS_PAYABLE,
-                                "AP reduction - " + ref, grandTotal, BigDecimal.ZERO);
-                addLine(entry, "Inventory", ACC_INVENTORY,
-                                "Inventory returned to vendor at GRN cost - " + ref, BigDecimal.ZERO, inventoryCost);
-                // Absorb variance between return price and original GRN cost in PPV-Returns (5004)
-                if (ppvVariance.abs().compareTo(new BigDecimal("0.005")) > 0) {
-                        if (ppvVariance.compareTo(BigDecimal.ZERO) > 0) {
-                                addLine(entry, "Purchase Price Variance", "5004",
-                                        "Return price > GRN cost variance - " + ref, ppvVariance, BigDecimal.ZERO);
+                // Each line is written as for the forward posting; a reversal swaps the sides.
+                if (grandTotal.signum() > 0) {
+                        if (clearing) {
+                                gl(entry, reversal, "GRN Clearing", ACC_GRN_CLEARING,
+                                                "GRN accrual released by goods return - " + ref, grandTotal, BigDecimal.ZERO);
                         } else {
-                                addLine(entry, "Purchase Price Variance", "5004",
-                                        "Return price < GRN cost variance - " + ref, BigDecimal.ZERO, ppvVariance.negate());
+                                gl(entry, reversal, "Accounts Payable - " + grv.getVendorName(), ACC_ACCOUNTS_PAYABLE,
+                                                "Debit note - " + ref, grandTotal, BigDecimal.ZERO);
                         }
                 }
-                if (taxTotal.compareTo(BigDecimal.ZERO) > 0) {
-                        addLine(entry, "VAT Input", ACC_VAT_INPUT,
+                if (inventoryCost.signum() > 0) {
+                        gl(entry, reversal, "Inventory", ACC_INVENTORY,
+                                        "Goods returned to vendor at carrying cost - " + ref, BigDecimal.ZERO, inventoryCost);
+                }
+                if (taxTotal.signum() > 0) {
+                        gl(entry, reversal, "VAT Input", ACC_VAT_INPUT,
                                         "VAT Input reversal - " + ref, BigDecimal.ZERO, taxTotal);
                 }
+                // Balancing figure: vendor credit (ex-VAT) above carrying cost is a gain, below it a loss.
+                BigDecimal variance = subTotal.subtract(inventoryCost);
+                if (variance.abs().compareTo(new BigDecimal("0.005")) > 0) {
+                        if (variance.signum() > 0) {
+                                gl(entry, reversal, "Purchase Price Variance", ACC_PPV_RETURNS,
+                                                "Return credit above carrying cost - " + ref, BigDecimal.ZERO, variance);
+                        } else {
+                                gl(entry, reversal, "Purchase Price Variance", ACC_PPV_RETURNS,
+                                                "Return credit below carrying cost - " + ref, variance.negate(), BigDecimal.ZERO);
+                        }
+                }
+                return entry;
+        }
 
-                return post(entry);
+        private void gl(JournalEntry entry, boolean swap, String accountName, String accountCode,
+                        String description, BigDecimal debit, BigDecimal credit) {
+                if (swap) {
+                        addLine(entry, accountName, accountCode, "Reversal: " + description, credit, debit);
+                } else {
+                        addLine(entry, accountName, accountCode, description, debit, credit);
+                }
         }
 
         // =========================================================

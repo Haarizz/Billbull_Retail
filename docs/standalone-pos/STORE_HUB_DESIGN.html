@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BillBull POS Store Hub: Design</title>
+<style>
+  :root { --ink:#1c1c1a; --quiet:#5f5e5a; --line:#d9d7cf; --tint:#f4f3ef; --accent:#b8860b; --accent-bg:#fff8e7; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#fff; color:var(--ink); font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { max-width:860px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { font-size:28px; line-height:1.25; margin:0 0 4px; }
+  h2 { font-size:21px; margin:36px 0 10px; padding-bottom:6px; border-bottom:2px solid #f5c742; }
+  h3 { font-size:16px; margin:22px 0 8px; }
+  .date { color:var(--quiet); margin:0 0 24px; }
+  .table { overflow-x:auto; margin:12px 0; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  th,td { border:1px solid var(--line); padding:7px 10px; text-align:left; vertical-align:top; }
+  th { background:var(--accent-bg); }
+  code { background:var(--tint); padding:1px 4px; border-radius:4px; font-size:.9em; overflow-wrap:anywhere; }
+  svg { width:100%; height:auto; margin:8px 0 4px; }
+  ul.check { list-style:"\2610  "; }
+  @media print { main { max-width:none; padding:0; } h2,h3 { break-after:avoid; } tr,svg { break-inside:avoid; } th { -webkit-print-color-adjust:exact; print-color-adjust:exact; } }
+</style>
+</head>
+<body>
+<main>
+<h1>BillBull POS Store Hub: Design</h1>
+<p class="date">29 November 2026</p>
+
+<h2>Summary</h2>
+<p>Add an optional Store Hub in each multi-till shop: it shares one stock count, holds a second copy of pending sales and serves the catalogue. It is not a master. Tills still create and sign their own sales, and only the cloud posts invoices, stock and accounts.</p>
+<p><b>Status (29 Nov 2026):</b> Phases 0–3 built and tested on a copied database; not committed or deployed, and not yet tried in a shop. The text below is the original design. Built differently:</p>
+<ul>
+  <li>The hub keeps its data as files written atomically, not SQLite, and is not yet packaged as a Windows service (it starts from a scheduled task).</li>
+  <li>The catalogue is signed and shared by a till that downloaded it; the snapshot endpoint carries stock and posted status only.</li>
+  <li>The stock check setting decides between refusing and warning. There is no supervisor override. Browser tills do not use a hub.</li>
+  <li><code>/pending</code> is limited to the hub PC itself.</li>
+</ul>
+
+<h2>Architecture</h2>
+<svg viewBox="0 0 760 470" role="img" aria-label="Tills post to the cloud directly and the hub only helps" font-size="13" fill="#1c1c1a">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a887f"/></marker></defs>
+  <text x="24" y="28" font-size="15" font-weight="600">Tills post to the cloud directly; the hub only helps</text>
+  <rect x="24" y="48" width="712" height="64" rx="8" fill="#fff8e7" stroke="#b8860b" stroke-width="2"/>
+  <text x="380" y="75" text-anchor="middle" font-size="15" font-weight="600">BillBull Cloud</text>
+  <text x="380" y="96" text-anchor="middle" fill="#5f5e5a">The only place that posts invoices, payments, stock and accounts</text>
+  <g stroke="#8a887f" stroke-width="1.25" fill="none">
+    <path d="M120 330V112" marker-end="url(#a)"/>
+    <path d="M540 182V112" marker-start="url(#a)" marker-end="url(#a)"/>
+    <path d="M540 330V266" marker-start="url(#a)" marker-end="url(#a)"/>
+  </g>
+  <text x="132" y="212" font-weight="600">Main path, as today</text>
+  <text x="132" y="230" font-size="11.5" fill="#5f5e5a">Each till posts its own signed sales</text>
+  <text x="552" y="143" font-size="11.5" fill="#5f5e5a">Sale copies, stored only</text>
+  <text x="552" y="160" font-size="11.5" fill="#5f5e5a">Stock snapshot back</text>
+  <text x="552" y="296" font-size="11.5" fill="#5f5e5a">Shop network:</text>
+  <text x="552" y="313" font-size="11.5" fill="#5f5e5a">claims and sale copies</text>
+  <rect x="380" y="182" width="320" height="84" rx="8" fill="none" stroke="#8a887f"/>
+  <text x="540" y="208" text-anchor="middle" font-size="15" font-weight="600">Store hub (optional)</text>
+  <text x="540" y="231" text-anchor="middle" fill="#5f5e5a">Second copy of pending sales</text>
+  <text x="540" y="250" text-anchor="middle" fill="#5f5e5a">Shop stock count, catalogue</text>
+  <rect x="24" y="330" width="712" height="116" rx="8" fill="#f4f3ef" stroke="#8a887f"/>
+  <text x="40" y="353" font-weight="600">Shop tills</text>
+  <g fill="#fff" stroke="#8a887f">
+    <rect x="40" y="366" width="216" height="64" rx="8"/>
+    <rect x="272" y="366" width="216" height="64" rx="8"/>
+    <rect x="504" y="366" width="216" height="64" rx="8"/>
+  </g>
+  <g text-anchor="middle" font-weight="600"><text x="148" y="392">POS 1</text><text x="380" y="392">POS 2</text><text x="612" y="392">POS 3</text></g>
+  <g text-anchor="middle" font-size="11.5" fill="#5f5e5a"><text x="148" y="414">Own key, store and outbox</text><text x="380" y="414">Own key, store and outbox</text><text x="612" y="414">Own key, store and outbox</text></g>
+</svg>
+<p>Five rules keep the hub from becoming a second ERP:</p>
+<ol>
+  <li>Each till keeps its own key, outbox and receipt printing. A sale exists once the till has saved it, with or without the hub.</li>
+  <li>The hub never creates, edits or signs a sale. It holds byte-identical copies that the cloud verifies against the till's key.</li>
+  <li>Only the cloud posts invoices, payments, stock movements and journals.</li>
+  <li>If the hub is missing or broken, tills behave exactly as they do today.</li>
+  <li>Hub stock figures are advice to the till. The cloud's stock ledger stays the truth.</li>
+</ol>
+
+<h2>Box by box</h2>
+<p>The per-till boxes already exist. The node's boxes are new, and three are deliberately smaller than in the original diagram.</p>
+<div class="table"><table>
+<tr><th>Box in the diagram</th><th>Today</th><th>In this design</th><th>Phase</th></tr>
+<tr><td>BillBull Cloud / central backend</td><td>Built: checkout, offline leases, two-stage ingest</td><td>Reused. Adds hub enrolment, a store-only deposit and a stock snapshot</td><td>1–2</td></tr>
+<tr><td>HTTPS / sync</td><td>Built: each till posts to <code>/api/pos/offline/sales</code></td><td>Unchanged. The hub also deposits copies when it has internet</td><td>1</td></tr>
+<tr><td>Store Local Node (master)</td><td>Not built</td><td>New Windows service. A helper, not a master: no authority over sales</td><td>1</td></tr>
+<tr><td>Local branch DB</td><td>Not built; each till has IndexedDB</td><td>SQLite holding sale copies, stock snapshot and catalogue. No copy of the ERP database</td><td>1–3</td></tr>
+<tr><td>LAN API</td><td>Not built</td><td>New, reached by the desktop till over pinned TLS</td><td>1</td></tr>
+<tr><td>Sync engine</td><td>Built per till (<code>offlineRuntime.runSync</code>)</td><td>Till engine stays in charge of posting. Hub only deposits copies</td><td>1</td></tr>
+<tr><td>Sync queue</td><td>Built per till (outbox)</td><td>Hub keeps a second queue of copies until the cloud confirms receipt</td><td>1</td></tr>
+<tr><td>Stock coordinator</td><td>Not built; two tills can sell the last unit</td><td>New: short claims against a stock snapshot</td><td>2</td></tr>
+<tr><td>Customer ledger</td><td>Not built; walk-in only</td><td>Not in scope. A read-only customer list may follow; no offline credit</td><td>Later</td></tr>
+<tr><td>Session / day state</td><td>Cloud blocks session close and Day Close while a lease is active</td><td>Cloud keeps control. Hub only shows pending sales per till</td><td>1</td></tr>
+<tr><td>Ethernet / Wi-Fi</td><td>Used only to reach the internet</td><td>Also carries till-to-hub traffic</td><td>1</td></tr>
+<tr><td>POS terminals</td><td>Built: desktop or browser till</td><td>Desktop till gains hub support. Browser tills behave as today</td><td>1</td></tr>
+<tr><td>POS local store</td><td>Built: catalogue and settings in the till</td><td>Reused. Can download the catalogue from the hub</td><td>3</td></tr>
+<tr><td>POS outbox</td><td>Built: signed, sequenced, hash-chained</td><td>Unchanged. It stays the original of every sale</td><td>—</td></tr>
+</table></div>
+
+<h2>How it works</h2>
+<h3>Pairing</h3>
+<ol>
+  <li>An administrator installs the hub service on an always-on shop PC with a fixed LAN address.</li>
+  <li>The administrator enrols the hub with the cloud for one branch. The cloud records the hub's public key.</li>
+  <li>On each till, the administrator enters the hub address and a one-time code. The till pins the hub's certificate and the hub records the till's key.</li>
+</ol>
+<h3>Selling</h3>
+<ol>
+  <li>The till asks the hub to claim the cart's quantities. A claim lapses after a short timeout if no sale follows.</li>
+  <li>The till signs and saves the sale in its own outbox, as today.</li>
+  <li>The till sends a copy to the hub in the background. A failed copy is retried and never delays the receipt.</li>
+</ol>
+<p>When the hub does not answer within a short limit, the till skips steps 1 and 3 and sells as today. It shows "Store hub unavailable".</p>
+<h3>Stock counting</h3>
+<ul>
+  <li>The hub's figure for an item is the last cloud snapshot, minus copies not yet in that snapshot, minus open claims.</li>
+  <li>The snapshot answer must also list which held sales are already posted, read at the same moment. Otherwise a sale is subtracted twice.</li>
+  <li>A shortfall follows the tenant's negative-stock setting: block the sale where stock checking is on, warn where it is off.</li>
+  <li>The count misses online sales, transfers and back-office changes made after the snapshot. It reduces overselling but cannot rule it out.</li>
+</ul>
+<h3>Synchronisation</h3>
+<p>Tills keep posting their own sales in sequence after the cashier signs in again. The hub separately deposits its copies, which the cloud stores without posting. Today's ingest already handles the till's later resend: same record, same checkout key, one invoice.</p>
+<p>The deposit matters when a till dies before it syncs. Its sales are then already in the cloud, and a supervisor can post them from a review screen. Neither the screen nor that post action exists yet.</p>
+<p>Most shop outages cut every device's internet at once. The hub then protects the sales on its own disk and deposits them when the line returns.</p>
+
+<h2>Data, API and security changes</h2>
+<p>The sale record format and its signature stay unchanged. Names below are proposals.</p>
+<div class="table"><table>
+<tr><th>Area</th><th>Change</th></tr>
+<tr><td>Cloud database</td><td>New <code>pos_store_hubs</code> table (branch, public key, status) and a deposit source on <code>pos_offline_sales</code>. Next free Flyway number, V161 at the time of writing</td></tr>
+<tr><td>Cloud API</td><td><code>POST /api/pos/offline/hubs</code> (enrol, administrator); <code>POST /api/pos/offline/hub/deposits</code> (store, never post); <code>GET /api/pos/offline/hub/snapshot</code> (stock, posted status, catalogue)</td></tr>
+<tr><td>Cloud ingest</td><td>Split the existing receive step from post so a deposit can call receive alone. Today both run together as the signed-in user</td></tr>
+<tr><td>Cloud review</td><td>Screen and actions to post, or resolve with a reason, records that are held, blocked or never posted</td></tr>
+<tr><td>Hub service</td><td>New <code>tools/pos-store-hub</code>: Node, SQLite, packaged as a Windows service like the print agent</td></tr>
+<tr><td>Hub LAN API</td><td><code>/pair</code>, <code>/health</code>, <code>/claims</code>, <code>/sales</code> (copies), <code>/catalog</code>, <code>/pending</code></td></tr>
+<tr><td>Desktop till</td><td>Hub calls made by the Electron main process and offered to the till page only, with the same sender check as print preview</td></tr>
+<tr><td>Shared POS code</td><td>Optional claim before commit and copy after commit in the offline sale path; hub status in the offline panel</td></tr>
+</table></div>
+<p>The till page is served over HTTPS, so it should not call a plain <code>http://</code> LAN address. Routing through the desktop app avoids that and keeps the till's web origin unchanged.</p>
+<p>Security:</p>
+<ul>
+  <li>Hub-to-cloud requests are signed with the hub's key. That key can deposit and read a snapshot for one branch, and nothing else.</li>
+  <li>Till-to-hub requests are signed with the till's existing offline key over pinned TLS.</li>
+  <li>The hub holds no user passwords, login tokens, cost prices or customer data.</li>
+  <li>The catalogue is not signed today. Before tills accept it from the hub, the cloud must sign it and tills must verify it.</li>
+  <li>An administrator can revoke a hub. Tills then fall back to direct mode.</li>
+</ul>
+<p>The branch-wide offline value limit needs no hub work: the cloud already caps the total when it issues leases. The end-to-end run has not exercised that cap.</p>
+
+<h2>When things fail</h2>
+<p>No hub failure stops a till from selling or removes a sale from its outbox.</p>
+<div class="table"><table>
+<tr><th>Failure</th><th>What happens</th><th>Recovery</th></tr>
+<tr><td>Hub off or restarting</td><td>Tills sell without claims or copies</td><td>Tills resend missing copies when it returns</td></tr>
+<tr><td>One till loses the LAN</td><td>That till sells alone; the stock count misses its sales</td><td>Copies arrive on reconnect and the count corrects</td></tr>
+<tr><td>Whole LAN down</td><td>Every till behaves as today</td><td>Same as above</td></tr>
+<tr><td>Internet down, LAN up</td><td>Claims and copies work</td><td>Tills post and hub deposits when the line returns</td></tr>
+<tr><td>Till disk dies before sync</td><td>Copies survive on the hub and, once deposited, in the cloud</td><td>Supervisor posts them, then an administrator abandons the lease</td></tr>
+<tr><td>Hub disk dies</td><td>Only copies are lost; tills hold the originals</td><td>Install and enrol a new hub; tills resend pending sales</td></tr>
+<tr><td>Stale stock snapshot</td><td>Count may be wrong; the till shows the snapshot's age</td><td>Refresh when online</td></tr>
+<tr><td>Till and hub send the same sale</td><td>Cloud recognises the record and keeps one</td><td>None needed</td></tr>
+<tr><td>Cloud holds or blocks a sale</td><td>It stays in the review queue</td><td>Supervisor resolves it</td></tr>
+</table></div>
+<p>A copy that never reached the hub, from a till that then dies, is still lost. The till's status panel should show how many sales are not yet copied.</p>
+
+<h2>Delivery</h2>
+<p>Finish the single-till pilot first; its gaps block the hub too.</p>
+<div class="table"><table>
+<tr><th>Phase</th><th>Delivers</th><th>Start when</th><th>Done when</th></tr>
+<tr><td>0. Pilot gaps</td><td>Review screen, notice to a till whose lease is abandoned, manual pilot checks M1–M6</td><td>Now</td><td>A held sale can be resolved and offline selling resumes</td></tr>
+<tr><td>1. Safe copy</td><td>Hub service, pairing, sale copies, cloud deposit, pending view</td><td>A shop with several tills needs it</td><td>A till is wiped while offline and its copied sales still post, once each</td></tr>
+<tr><td>2. Stock count</td><td>Snapshot and claims</td><td>Phase 1 is stable in one shop</td><td>Two offline tills cannot both claim the last unit</td></tr>
+<tr><td>3. Catalogue</td><td>Signed catalogue served by the hub</td><td>Repeated downloads prove a real cost</td><td>A tampered catalogue is refused</td></tr>
+</table></div>
+<p>One till per shop needs no hub, so Phase 0 is the whole job for those shops.</p>
+<p>Tests:</p>
+<ul>
+  <li>Mockito tests for deposit-then-sync, resend, revoked hub and wrong branch.</li>
+  <li>Hub service tests for claim expiry, restart and double subtraction.</li>
+  <li>An extension of the Electron run in <code>tools/pos-offline-e2e</code>: two tills, one hub, each failure in the table above, on a disposable database.</li>
+</ul>
+<h3>Open decisions</h3>
+<ul class="check">
+  <li>Does any current shop run 3 or more tills with outages or overselling? The audit's trigger depends on this.</li>
+  <li>Separate always-on PC, or the service on one till's PC? A till PC is cheaper but gets switched off.</li>
+  <li>When stock checking is on and the hub reports none left, may a supervisor override?</li>
+  <li>Must browser tills ever use the hub? This design says no.</li>
+</ul>
+<p>Background: <code>docs/standalone-pos/OFFLINE_MVP.md</code> and <code>OFFLINE_POS_READINESS_AUDIT.html</code> (§6–7) in the repository.</p>
+</main>
+</body>
+</html>

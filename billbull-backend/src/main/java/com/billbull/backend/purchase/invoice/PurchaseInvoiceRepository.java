@@ -31,6 +31,9 @@ public interface PurchaseInvoiceRepository
 
         List<PurchaseInvoice> findByLpoId(Long lpoId);
 
+        /** Purchase invoices raised from a GRN (GRN Transaction Preview's related documents). */
+        List<PurchaseInvoice> findByGrnId(Long grnId);
+
         List<PurchaseInvoice> findByLpoIdOrReferenceNo(Long lpoId, String referenceNo);
 
         @Query("SELECT DISTINCT i FROM PurchaseInvoice i LEFT JOIN FETCH i.items WHERE i.invoiceDate >= :dateFrom AND i.invoiceDate <= :dateTo ORDER BY i.invoiceDate DESC")

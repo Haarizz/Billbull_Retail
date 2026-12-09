@@ -349,6 +349,17 @@ public class SalesInvoiceService {
             invoice.setReturnCredited(existing.getReturnCredited());
         }
 
+        // Workflow stamps (who confirmed / cancelled, and why) are server-owned: restored from the
+        // stored row, never taken from the payload. Cancelling goes through cancel(), which
+        // reverses the ledger and delivery note; a cancelled invoice is final.
+        if (existing != null && existing.getStatus() == SalesInvoiceStatus.CANCELLED) {
+            throw new IllegalStateException("Cancelled invoice " + existing.getInvoiceNumber() + " cannot be edited.");
+        }
+        if (invoice.getStatus() == SalesInvoiceStatus.CANCELLED) {
+            throw new IllegalArgumentException("Cancel an invoice with the Cancel action, not by saving it as cancelled.");
+        }
+        invoice.copyWorkflowStampsFrom(existing);
+
         // A POS Pro-forma Invoice out for delivery is finalized only by Delivery Settlement, which
         // converts it on the settlement date and session and releases its stock hold. Editing or
         // confirming it here would post a sale behind that workflow's back. The PI markers
@@ -638,6 +649,9 @@ public class SalesInvoiceService {
                 java.util.Optional<com.billbull.backend.sales.salesorder.SalesOrder> linkedSO =
                         salesOrderRepository.findBySoNumber(saved.getLinkedSalesOrder());
                 linkedSO.ifPresent(so -> {
+                    if (so.getStatus() == com.billbull.backend.sales.salesorder.SalesOrderStatus.CANCELLED) {
+                        throw new IllegalStateException("Sales order " + so.getSoNumber() + " is cancelled and cannot be invoiced.");
+                    }
                     so.setStatus(com.billbull.backend.sales.salesorder.SalesOrderStatus.INVOICED);
                     salesOrderRepository.save(so);
                     // Release any RESERVED batch allocations that were held against the SO.
@@ -805,6 +819,9 @@ public class SalesInvoiceService {
         com.billbull.backend.sales.salesorder.SalesOrder so =
                 salesOrderRepository.findBySoNumber(invoice.getLinkedSalesOrder()).orElse(null);
         if (so == null) return;
+        if (so.getStatus() == com.billbull.backend.sales.salesorder.SalesOrderStatus.CANCELLED) {
+            throw new IllegalStateException("Sales order " + so.getSoNumber() + " is cancelled and cannot be invoiced.");
+        }
 
         so.setStatus(com.billbull.backend.sales.salesorder.SalesOrderStatus.INVOICED);
         salesOrderRepository.save(so);
@@ -1631,6 +1648,91 @@ public class SalesInvoiceService {
     // UPDATE STATUS
     // ----------------------------
 
+    /** Null in hand-built tests = the sales-return check is skipped (return credit still counts). */
+    private com.billbull.backend.sales.returns.SalesReturnRepository salesReturnRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSalesReturnRepository(com.billbull.backend.sales.returns.SalesReturnRepository salesReturnRepository) {
+        this.salesReturnRepository = salesReturnRepository;
+    }
+
+    /**
+     * Cancels an invoice from the preview, with a required reason. A draft is simply withdrawn
+     * (its picking note and batch picks are released). A confirmed invoice is reversed the way
+     * {@link #doUpdateStatus} always has: its delivery note is cancelled (restoring stock and
+     * revenue) and the invoice journal is reversed. Refused when that reversal would not be the
+     * whole story — see {@link #cancelBlocker}. Cancelling is final.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SalesInvoice cancel(Long id, String reason) {
+        String why = reason != null ? reason.trim() : "";
+        if (why.isEmpty()) {
+            throw new IllegalArgumentException("A reason is required to cancel an invoice.");
+        }
+        if (why.length() > 1000) why = why.substring(0, 1000);
+
+        SalesInvoice invoice = getById(id);   // branch + ownership
+        assertNotPendingProforma(invoice);
+        boolean hasReturns = salesReturnRepository != null && invoice.getInvoiceNumber() != null
+                && salesReturnRepository.findByLinkedInvoiceWithItems(invoice.getInvoiceNumber()).stream()
+                        .anyMatch(r -> r.getStatus() != com.billbull.backend.sales.returns.SalesReturnStatus.CANCELLED);
+        String blocker = cancelBlocker(invoice, hasReturns);
+        if (blocker != null) throw new IllegalStateException(blocker);
+        if (invoice.getInvoiceDate() != null
+                && dayCloseRepository.existsByBranchIdAndCloseDate(invoice.getBranchId(), invoice.getInvoiceDate())) {
+            throw new IllegalStateException("The business day of " + invoice.getInvoiceNumber()
+                    + " is closed. Use a sales return instead.");
+        }
+
+        if (invoice.getStatus() == SalesInvoiceStatus.DRAFT || invoice.getStatus() == null) {
+            // A draft can carry a picking note created on save; withdraw it with the draft.
+            deliveryNoteService.cancelBySourceDocument("SALES_INVOICE", invoice.getId());
+        }
+        doUpdateStatus(id, SalesInvoiceStatus.CANCELLED, settingsService.getSettings(), why);
+        return getById(id);
+    }
+
+    /**
+     * Why an invoice cannot be cancelled, or null. Cancelling reverses only the invoice's own
+     * journal and its auto delivery note, so anything else that hangs off a confirmed invoice
+     * (payments, returns, a till sale, an order or a delivery note it invoiced) is refused with
+     * the action that does undo it.
+     */
+    static String cancelBlocker(SalesInvoice invoice, boolean hasReturns) {
+        SalesInvoiceStatus s = invoice.getStatus();
+        String no = invoice.getInvoiceNumber();
+        if (s == SalesInvoiceStatus.CANCELLED) return "Invoice " + no + " is already cancelled.";
+        if (s == SalesInvoiceStatus.DRAFT || s == null) return null;
+        if (invoice.getPosSessionId() != null || invoice.getSalesType() == SalesType.POS_SALE) {
+            return "Invoice " + no + " was sold at the till. Use a sales return instead.";
+        }
+        // A fast sale posts one combined entry (FS-...) when its delivery note is delivered, and
+        // that note also records the revenue it recognized. Cancelling would reverse the revenue
+        // twice (the note's reversal moves it into Deferred Revenue, which a fast sale never used),
+        // so the return path, which reverses it once, is the only correct one.
+        if (invoice.isFastSale()) {
+            return "Invoice " + no + " was posted as a fast sale. Use a sales return instead.";
+        }
+        if (invoice.getAmountPaid() != null && invoice.getAmountPaid().signum() > 0) {
+            return "Invoice " + no + " has payments recorded against it. Reverse the receipts first, or use a sales return.";
+        }
+        if (hasReturns || (invoice.getReturnCredited() != null && invoice.getReturnCredited().signum() > 0)) {
+            return "Invoice " + no + " has sales returns against it. Use a sales return for the rest.";
+        }
+        if (invoice.getLinkedSalesOrder() != null && !invoice.getLinkedSalesOrder().isBlank()) {
+            return "Invoice " + no + " invoices sales order " + invoice.getLinkedSalesOrder() + ". Use a sales return instead.";
+        }
+        if (invoice.getLinkedDeliveryNote() != null && !invoice.getLinkedDeliveryNote().isBlank()) {
+            return "Invoice " + no + " invoices delivery note " + invoice.getLinkedDeliveryNote() + ". Use a sales return instead.";
+        }
+        return null;
+    }
+
+    private static String currentUsername() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null ? auth.getName() : "System";
+    }
+
     /**
      * Public entry point — called by the controller.
      * Fetches settings itself and delegates to the internal overload.
@@ -1646,6 +1748,11 @@ public class SalesInvoiceService {
      * to ensure a single getSettings() call per request.
      */
     private void doUpdateStatus(Long id, SalesInvoiceStatus status, SalesSettings settings) {
+        doUpdateStatus(id, status, settings, null);
+    }
+
+    /** {@code cancellationReason} is recorded on a transition into CANCELLED (cancel() requires one). */
+    private void doUpdateStatus(Long id, SalesInvoiceStatus status, SalesSettings settings, String cancellationReason) {
         invoiceRepo.findById(id).ifPresent(invoice -> {
             SalesInvoiceStatus previousStatus = invoice.getStatus();
 
@@ -1719,6 +1826,17 @@ public class SalesInvoiceService {
             } else if (isCancelledTransition) {
                 batchSelectionService.releaseSalesInvoice(invoice.getId());
                 invoice.setDeliveryStatus(DeliveryStatus.CANCELLED);
+            }
+
+            // Workflow stamps for the preview's Document Workflow card.
+            if (isNewlyPosted && invoice.getPostedAt() == null) {
+                invoice.setPostedBy(currentUsername());
+                invoice.setPostedAt(java.time.LocalDateTime.now());
+            }
+            if (isCancelledTransition) {
+                invoice.setCancelledBy(currentUsername());
+                invoice.setCancelledAt(java.time.LocalDateTime.now());
+                invoice.setCancellationReason(cancellationReason);
             }
 
             invoiceRepo.save(invoice);

@@ -33,7 +33,20 @@ export function buildProformaTimeline(pi) {
         });
     }
 
-    if (pi.status) {
+    if (pi.issuedAt) {
+        events.push({ key: 'issued', label: 'Proforma Issued — stock reserved', date: pi.issuedAt, by: pi.issuedBy || null });
+    }
+    if (pi.cancelledAt) {
+        events.push({
+            key: 'cancelled',
+            label: pi.cancellationReason ? `Proforma Cancelled — ${pi.cancellationReason}` : 'Proforma Cancelled',
+            date: pi.cancelledAt,
+            by: pi.cancelledBy || null,
+        });
+    }
+
+    // The bare status line only when no stamped step already says it.
+    if (pi.status && !pi.issuedAt && !pi.cancelledAt) {
         events.push({
             key: 'status',
             label: `Status: ${pi.status}`,

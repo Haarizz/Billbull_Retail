@@ -58,7 +58,7 @@ class ProductCostExposureTest {
 
         ProductCostMasking masking = new ProductCostMasking(auth.permissions, new ObjectMapper());
         mvc = MockMvcBuilders.standaloneSetup(
-                        new ProductController(productService, null, null, null, null, auth.permissions, null, masking),
+                        new ProductController(productService, null, null, null, null, auth.permissions, null, masking, null),
                         new PosSearchController(searchService, mock(PosLookupService.class), auth.permissions, masking))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

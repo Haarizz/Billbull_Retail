@@ -300,4 +300,48 @@ public class LpoDetailResponse {
     public void setLocationControl(String locationControl) {
         this.locationControl = locationControl;
     }
+
+    /** Audit stamps, used by the Transaction Preview's approval workflow card and timeline. */
+    private String createdBy;
+    private java.time.LocalDateTime createdAt;
+    private java.time.LocalDateTime updatedAt;
+
+    public String getCreatedBy() {
+        return createdBy;
+    }
+
+    public void setCreatedBy(String createdBy) {
+        this.createdBy = createdBy;
+    }
+
+    public java.time.LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(java.time.LocalDateTime createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public java.time.LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(java.time.LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
+    /** Sent-to-vendor stamp (V165): when, by whom, EMAIL | MANUAL, and the email recipient. */
+    private java.time.LocalDateTime sentToVendorAt;
+    private String sentToVendorBy;
+    private String sentToVendorVia;
+    private String sentToVendorEmail;
+
+    public java.time.LocalDateTime getSentToVendorAt() { return sentToVendorAt; }
+    public void setSentToVendorAt(java.time.LocalDateTime v) { this.sentToVendorAt = v; }
+    public String getSentToVendorBy() { return sentToVendorBy; }
+    public void setSentToVendorBy(String v) { this.sentToVendorBy = v; }
+    public String getSentToVendorVia() { return sentToVendorVia; }
+    public void setSentToVendorVia(String v) { this.sentToVendorVia = v; }
+    public String getSentToVendorEmail() { return sentToVendorEmail; }
+    public void setSentToVendorEmail(String v) { this.sentToVendorEmail = v; }
 }

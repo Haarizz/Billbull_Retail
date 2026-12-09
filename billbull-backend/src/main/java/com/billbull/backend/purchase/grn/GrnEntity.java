@@ -300,4 +300,85 @@ public class GrnEntity extends BaseEntity {
     }
 
     public Branch getBranchEntity() { return branchEntity; }
+
+    /* ===== QC APPROVAL WORKFLOW STAMPS (V166) ===== */
+
+    @Column(name = "qc_submitted_at")
+    private java.time.LocalDateTime qcSubmittedAt;
+    @Column(name = "qc_submitted_by")
+    private String qcSubmittedBy;
+    @Column(name = "qc_decided_at")
+    private java.time.LocalDateTime qcDecidedAt;
+    @Column(name = "qc_decided_by")
+    private String qcDecidedBy;
+    @Column(name = "qc_remarks", length = 1000)
+    private String qcRemarks;
+    /** True when the last QC decision sent the GRN back to draft; cleared on resubmit. */
+    @Column(name = "qc_rejected")
+    private Boolean qcRejected;
+    @Column(name = "posted_at")
+    private java.time.LocalDateTime postedAt;
+    @Column(name = "posted_by")
+    private String postedBy;
+
+    public java.time.LocalDateTime getQcSubmittedAt() { return qcSubmittedAt; }
+    public void setQcSubmittedAt(java.time.LocalDateTime v) { this.qcSubmittedAt = v; }
+    public String getQcSubmittedBy() { return qcSubmittedBy; }
+    public void setQcSubmittedBy(String v) { this.qcSubmittedBy = v; }
+    public java.time.LocalDateTime getQcDecidedAt() { return qcDecidedAt; }
+    public void setQcDecidedAt(java.time.LocalDateTime v) { this.qcDecidedAt = v; }
+    public String getQcDecidedBy() { return qcDecidedBy; }
+    public void setQcDecidedBy(String v) { this.qcDecidedBy = v; }
+    public String getQcRemarks() { return qcRemarks; }
+    public void setQcRemarks(String v) { this.qcRemarks = v; }
+    public Boolean getQcRejected() { return qcRejected; }
+    public void setQcRejected(Boolean v) { this.qcRejected = v; }
+    public java.time.LocalDateTime getPostedAt() { return postedAt; }
+    public void setPostedAt(java.time.LocalDateTime v) { this.postedAt = v; }
+    public String getPostedBy() { return postedBy; }
+    public void setPostedBy(String v) { this.postedBy = v; }
+
+    /* ===== RECEIVING / LOGISTICS REFERENCES (V168, see GrnLogistics) ===== */
+
+    @Column(name = "vendor_delivery_note", length = 100)
+    private String vendorDeliveryNote;
+    @Column(name = "vendor_invoice_no", length = 100)
+    private String vendorInvoiceNo;
+    @Column(name = "shipment_no", length = 100)
+    private String shipmentNo;
+    @Column(name = "packing_list_no", length = 100)
+    private String packingListNo;
+    @Column(name = "delivery_mode", length = 100)
+    private String deliveryMode;
+    @Column(name = "vehicle_no", length = 50)
+    private String vehicleNo;
+    @Column(name = "driver_name", length = 150)
+    private String driverName;
+    @Column(name = "gate_entry_no", length = 100)
+    private String gateEntryNo;
+    @Column(name = "dock_no", length = 50)
+    private String dockNo;
+    @Column(name = "receiving_notes", length = 1000)
+    private String receivingNotes;
+
+    public String getVendorDeliveryNote() { return vendorDeliveryNote; }
+    public void setVendorDeliveryNote(String v) { this.vendorDeliveryNote = v; }
+    public String getVendorInvoiceNo() { return vendorInvoiceNo; }
+    public void setVendorInvoiceNo(String v) { this.vendorInvoiceNo = v; }
+    public String getShipmentNo() { return shipmentNo; }
+    public void setShipmentNo(String v) { this.shipmentNo = v; }
+    public String getPackingListNo() { return packingListNo; }
+    public void setPackingListNo(String v) { this.packingListNo = v; }
+    public String getDeliveryMode() { return deliveryMode; }
+    public void setDeliveryMode(String v) { this.deliveryMode = v; }
+    public String getVehicleNo() { return vehicleNo; }
+    public void setVehicleNo(String v) { this.vehicleNo = v; }
+    public String getDriverName() { return driverName; }
+    public void setDriverName(String v) { this.driverName = v; }
+    public String getGateEntryNo() { return gateEntryNo; }
+    public void setGateEntryNo(String v) { this.gateEntryNo = v; }
+    public String getDockNo() { return dockNo; }
+    public void setDockNo(String v) { this.dockNo = v; }
+    public String getReceivingNotes() { return receivingNotes; }
+    public void setReceivingNotes(String v) { this.receivingNotes = v; }
 }

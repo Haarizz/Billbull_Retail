@@ -147,7 +147,7 @@ public class BinMoveService {
             if (qty <= 0) {
                 continue; // negative-override rows cannot be moved
             }
-            int reserved = s.getReservedQuantity() != null ? Math.max(0, s.getReservedQuantity()) : 0;
+            int reserved = pinnedReserved(s);
             Product product = products.get(s.getId());
             Bin home = receivingLocationService.homeBinFor(product, warehouse);
             String batch = normalize(s.getBatchNumber());
@@ -280,14 +280,15 @@ public class BinMoveService {
             String serial = normalize(l.serialNumber());
             String what = describe(product, batch, serial);
 
-            // Available = on hand in the source bin for this exact identity, minus reserved,
-            // minus what earlier lines of this move already took.
+            // Available = on hand in the source bin for this exact identity, minus what is
+            // reserved IN this bin, minus what earlier lines of this move already took.
+            // Warehouse-level reservations do not count: a move keeps the warehouse total.
             String key = identityKey(product.getId(), batch, serial, l.expiryDate());
             BinStockResponse held = stockByBin
                     .computeIfAbsent(from.getId(), this::stockIndex)
                     .get(key);
             int onHand = held != null && held.getQuantity() != null ? held.getQuantity() : 0;
-            int reserved = held != null && held.getReservedQuantity() != null ? Math.max(0, held.getReservedQuantity()) : 0;
+            int reserved = held != null ? pinnedReserved(held) : 0;
             String usedKey = from.getId() + "#" + key;
             int available = onHand - reserved - alreadyMoved.getOrDefault(usedKey, 0);
             if (qty > available) {
@@ -352,6 +353,18 @@ public class BinMoveService {
     }
 
     /* ================= HELPERS ================= */
+
+    /**
+     * Units of this bin row that may not leave the bin: delivery-note lines naming this bin and
+     * RESERVED batch units. Sales-order and bin-less delivery-note reservations are claims on the
+     * warehouse total, which a move inside the warehouse does not change, so they never block
+     * one. (BinStockService shares those claims out to the smallest bin that can hold them for
+     * display; counting that share here used to pin stock in the RECEIVING bin indefinitely.)
+     */
+    private static int pinnedReserved(BinStockResponse row) {
+        Integer pinned = row.getBinPinnedReservedQuantity();
+        return pinned != null ? Math.max(0, pinned) : 0;
+    }
 
     private StockMovement movement(BinMoveLine line, BinMove move, Warehouse warehouse, Bin bin, int quantity) {
         StockMovement sm = new StockMovement();

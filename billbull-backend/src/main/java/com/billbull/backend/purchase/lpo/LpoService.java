@@ -213,13 +213,24 @@ public class LpoService {
                 content, normalizedPage, normalizedSize, pg.getTotalElements(), pg.getTotalPages());
     }
 
-    /** Per-status counts (branch-scoped) for the LPO tab badges. */
+    /** Per-status counts (branch-scoped, all dates) for the LPO tab badges. */
     public Map<String, Long> statusCounts() {
+        return statusCounts(null, null, null, null);
+    }
+
+    /**
+     * Per-status counts (branch-scoped) narrowed by the same search/date/vendor filters
+     * as {@link #listPage}, so the summary cards match the list they sit above.
+     */
+    public Map<String, Long> statusCounts(String search, LocalDate dateFrom, LocalDate dateTo, String vendor) {
+        String normalizedSearch = search == null ? "" : search.trim().toLowerCase(java.util.Locale.ROOT);
+        String normalizedVendor = vendor == null ? "" : vendor.trim();
         BranchAccessService.ListScope scope = branchAccessService.currentListScope();
         ownershipAccessService.enableOwnerFilter(entityManager); // AND ownership onto the scoped count
         Map<String, Long> counts = new HashMap<>();
         long total = 0;
-        for (Object[] row : repository.countByStatusScoped(scope.allBranches(), scope.branchIds())) {
+        for (Object[] row : repository.countByStatusScoped(scope.allBranches(), scope.branchIds(),
+                normalizedSearch, dateFrom, dateTo, normalizedVendor)) {
             if (row[0] == null) continue;
             String statusName = ((LpoStatus) row[0]).name();
             long count = ((Number) row[1]).longValue();
@@ -353,15 +364,78 @@ public class LpoService {
     public void revertToDraft(Long id) {
         Lpo lpo = getScopedLpoById(id);
 
-        // Check if GRN or Invoice exists (safety check)
-        // For now, allow revert if not fully completed
+        if (lpo.getStatus() == LpoStatus.DRAFT) {
+            throw new IllegalStateException("LPO is already a draft");
+        }
         if (lpo.getStatus() == LpoStatus.COMPLETED) {
             throw new IllegalStateException("Completed LPO cannot be reverted to draft");
+        }
+        // Once goods have been received against the LPO its lines are referenced by GRNs;
+        // reopening it for editing would let quantities/prices drift from what was received.
+        if (lpo.getStatus() == LpoStatus.PARTIALLY_RECEIVED
+                || getFulfilledQuantitiesMap(lpo).values().stream().anyMatch(q -> q != null && q > 0)) {
+            throw new IllegalStateException(
+                    "Goods have already been received against this LPO, so it cannot be reverted to draft");
         }
 
         approvalWorkflowService.revertToDraft(lpo);
         lpo.setStatus(LpoStatus.DRAFT);
         repository.save(lpo);
+    }
+
+    /* ================= SENT TO VENDOR ================= */
+
+    /** Statuses whose LPO may be emailed to the vendor: approved and onward, never a draft or a rejected one. */
+    private static final java.util.Set<LpoStatus> EMAILABLE = java.util.EnumSet.of(
+            LpoStatus.APPROVED, LpoStatus.SENT_TO_VENDOR, LpoStatus.PARTIALLY_RECEIVED, LpoStatus.COMPLETED);
+
+    /**
+     * The LPO to email, once it is approved. An unapproved order must not reach the vendor,
+     * so DRAFT / PENDING_APPROVAL / CANCELLED are refused before anything is sent.
+     */
+    @Transactional
+    public Lpo getForVendorEmail(Long id) {
+        Lpo lpo = getScopedLpoById(id);
+        if (!EMAILABLE.contains(lpo.getStatus())) {
+            throw new IllegalStateException("Only an approved LPO can be emailed to the vendor (this one is "
+                    + lpo.getStatus().name().replace('_', ' ').toLowerCase() + ")");
+        }
+        return lpo;
+    }
+
+    /**
+     * Releases an approved LPO to the vendor: APPROVED -> SENT_TO_VENDOR, stamped with who, when
+     * and how (EMAIL from the send-email endpoint, MANUAL when handed over another way).
+     * An LPO already past APPROVED keeps its status and first stamp; only a re-sent email
+     * refreshes the recipient. Returns true when the status changed.
+     */
+    @Transactional
+    @CacheEvict(value = "stockAvailability", allEntries = true)
+    public boolean markSentToVendor(Long id, String username, String via, String email) {
+        Lpo lpo = getScopedLpoById(id);
+        String channel = "EMAIL".equalsIgnoreCase(via) ? "EMAIL" : "MANUAL";
+        if (lpo.getStatus() == LpoStatus.APPROVED) {
+            lpo.setStatus(LpoStatus.SENT_TO_VENDOR);
+            lpo.setSentToVendorAt(java.time.LocalDateTime.now());
+            lpo.setSentToVendorBy(username);
+            lpo.setSentToVendorVia(channel);
+            if (email != null && !email.isBlank()) lpo.setSentToVendorEmail(email.trim());
+            repository.save(lpo);
+            return true;
+        }
+        if (EMAILABLE.contains(lpo.getStatus())) {
+            if ("EMAIL".equals(channel) && email != null && !email.isBlank()) {
+                lpo.setSentToVendorEmail(email.trim());
+                if (lpo.getSentToVendorAt() == null) {
+                    lpo.setSentToVendorAt(java.time.LocalDateTime.now());
+                    lpo.setSentToVendorBy(username);
+                    lpo.setSentToVendorVia(channel);
+                }
+                repository.save(lpo);
+            }
+            return false;
+        }
+        throw new IllegalStateException("Only an approved LPO can be sent to the vendor");
     }
 
     /* ================= HELPERS ================= */
@@ -543,6 +617,22 @@ public class LpoService {
         BigDecimal balanceDue = grandTotal.subtract(advancePaid).max(BigDecimal.ZERO);
         dto.setAdvancePaid(advancePaid);
         dto.setBalanceDue(balanceDue);
+        dto.setCreatedBy(lpo.getCreatedBy());
+
+        // Approval chain progress — only queried for rows still awaiting approval.
+        if (lpo.getStatus() == LpoStatus.PENDING_APPROVAL) {
+            List<ApprovalHistory> steps = approvalHistoryRepository
+                    .findAllByTenantIdAndDocumentIdAndModuleOrderByStepOrderAsc(lpo.getTenantId(), lpo.getId(), "LPO");
+            if (steps != null && !steps.isEmpty()) {
+                dto.setApprovalStepsTotal(steps.size());
+                dto.setApprovalStepsApproved((int) steps.stream()
+                        .filter(h -> h.getStatus() == StepStatus.APPROVED).count());
+                steps.stream().filter(h -> h.getStatus() == StepStatus.PENDING).findFirst()
+                        .ifPresent(h -> dto.setPendingStepName(
+                                h.getDisplayName() != null && !h.getDisplayName().isBlank()
+                                        ? h.getDisplayName() : h.getRoleCode()));
+            }
+        }
 
         return dto;
     }
@@ -613,6 +703,13 @@ public class LpoService {
         res.setApprovalStatus(lpo.getApprovalStatus() != null ? lpo.getApprovalStatus().name() : null);
         res.setApprovedBy(lpo.getApprovedBy());
         res.setApprovedAt(lpo.getApprovedAt());
+        res.setCreatedBy(lpo.getCreatedBy());
+        res.setCreatedAt(lpo.getCreatedAt());
+        res.setUpdatedAt(lpo.getUpdatedAt());
+        res.setSentToVendorAt(lpo.getSentToVendorAt());
+        res.setSentToVendorBy(lpo.getSentToVendorBy());
+        res.setSentToVendorVia(lpo.getSentToVendorVia());
+        res.setSentToVendorEmail(lpo.getSentToVendorEmail());
 
         List<ApprovalHistory> history = approvalHistoryRepository
                 .findAllByTenantIdAndDocumentIdAndModuleOrderByStepOrderAsc(
@@ -723,7 +820,8 @@ public class LpoService {
 
         Lpo lpo = getScopedLpoById(lpoId);
 
-        if (lpo.getStatus() != LpoStatus.APPROVED) {
+        // SENT_TO_VENDOR is still an approved, unreceived order.
+        if (lpo.getStatus() != LpoStatus.APPROVED && lpo.getStatus() != LpoStatus.SENT_TO_VENDOR) {
             throw new IllegalStateException("Only APPROVED LPO can post stock");
         }
 

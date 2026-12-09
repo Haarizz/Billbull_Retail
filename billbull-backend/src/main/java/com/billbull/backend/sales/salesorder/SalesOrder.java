@@ -152,6 +152,42 @@ public class SalesOrder  implements com.billbull.backend.common.ownership.OwnedE
     @Enumerated(EnumType.STRING)
     private SalesOrderStatus status;
 
+    // ----- Workflow stamps (V173) ----------------------------------------------------
+    // Written only by SalesOrderService (confirm / cancel); save() carries the stored values
+    // forward with copyWorkflowStampsFrom, so a request body can neither wipe nor forge them.
+
+    @Column(name = "confirmed_by", length = 150)
+    private String confirmedBy;
+    @Column(name = "confirmed_at")
+    private java.time.LocalDateTime confirmedAt;
+    @Column(name = "cancelled_by", length = 150)
+    private String cancelledBy;
+    @Column(name = "cancelled_at")
+    private java.time.LocalDateTime cancelledAt;
+    @Column(name = "cancellation_reason", length = 1000)
+    private String cancellationReason;
+
+    public String getConfirmedBy() { return confirmedBy; }
+    public void setConfirmedBy(String v) { this.confirmedBy = v; }
+    public java.time.LocalDateTime getConfirmedAt() { return confirmedAt; }
+    public void setConfirmedAt(java.time.LocalDateTime v) { this.confirmedAt = v; }
+    public String getCancelledBy() { return cancelledBy; }
+    public void setCancelledBy(String v) { this.cancelledBy = v; }
+    public java.time.LocalDateTime getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(java.time.LocalDateTime v) { this.cancelledAt = v; }
+    public String getCancellationReason() { return cancellationReason; }
+    public void setCancellationReason(String v) { this.cancellationReason = v; }
+
+    /** Replaces every server-owned workflow field with {@code source}'s (null clears them all). */
+    public void copyWorkflowStampsFrom(SalesOrder source) {
+        boolean has = source != null;
+        this.confirmedBy = has ? source.confirmedBy : null;
+        this.confirmedAt = has ? source.confirmedAt : null;
+        this.cancelledBy = has ? source.cancelledBy : null;
+        this.cancelledAt = has ? source.cancelledAt : null;
+        this.cancellationReason = has ? source.cancellationReason : null;
+    }
+
     /**
      * Whether line prices on this order are entered VAT-exclusive (tax added
      * on top) or VAT-inclusive (tax extracted out of the line). Default

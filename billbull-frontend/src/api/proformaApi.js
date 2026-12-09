@@ -41,3 +41,8 @@ export const deleteProforma = (id) =>
 
 export const issueProforma = (id) =>
   api.post(`/api/proforma/${id}/issue`).then(res => res.data);
+
+// Cancel a draft or issued proforma (releases an issued one's stock reservation). Reason required
+// (400); already cancelled, or a live delivery note against it, are refused (409).
+export const cancelProforma = (id, reason) =>
+  api.post(`/api/proforma/${id}/cancel`, { remarks: reason ?? null }).then(res => res.data);

@@ -2,16 +2,20 @@ import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import {
     X, Edit, Printer, Download, Mail, DollarSign, Copy, Clock, History,
     User, MessageSquare, Receipt,
-    Building2, Link2, CheckCircle2, AlertCircle, MoreHorizontal, ChevronDown, Truck,
+    Building2, Link2, CheckCircle2, AlertCircle, MoreHorizontal, ChevronDown, Truck, Ban,
 } from 'lucide-react';
 import RecordPreviewShell from './RecordPreviewShell';
 import PaymentHistorySection from './PaymentHistorySection';
 import SalesOrderItemsTable from './SalesOrderItemsTable';
-import { getSalesOrderById } from '@billbull/shared/api/salesorderApi';
+import { toast } from 'sonner';
+import { getSalesOrderById, confirmSalesOrder, cancelSalesOrder } from '@billbull/shared/api/salesorderApi';
+import SalesOrderWorkflowDialog from './SalesOrderWorkflowDialog';
+import { usePermissions } from '@billbull/shared/context/PermissionContext';
 import { useSalesOrderReceipts } from '../../../hooks/useSalesOrderReceipts';
 import { getSalesOrderStatusBadge, resolveSalesOrderSourceType } from '../utils/salesOrderStatusBadge';
 import { getAvailableSalesOrderActions } from '../utils/salesOrderActionRules';
 import { buildSalesOrderTimeline } from '../utils/buildSalesOrderTimeline';
+import { getSalesOrderLifecycle, SalesLifecycleCard, LifecycleStrip } from './SalesDocumentLifecycle';
 import { resolveCustomer, resolveDefaultShippingAddress } from '../../../utils/customerResolution';
 import { formatDisplayDate } from '@billbull/shared/utils/dateUtils';
 import { copyToClipboard } from '../../../utils/clipboard';
@@ -50,16 +54,20 @@ function OverflowMenu({ children, label = 'More' }) {
     );
 }
 
-function MenuItem({ onClick, icon: Icon, children, disabled, danger }) {
+// danger = red (destructive), positive = emerald (money in). `danger` used to render emerald,
+// so there was no red for a destructive item such as Cancel.
+function MenuItem({ onClick, icon: Icon, children, disabled, danger, positive }) {
+    const tone = danger ? 'text-red-600 hover:bg-red-50' : positive ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-700 hover:bg-slate-50';
+    const iconTone = danger ? 'text-red-500' : positive ? 'text-emerald-500' : 'text-slate-400';
     return (
         <button
             type="button"
             role="menuitem"
             onClick={onClick}
             disabled={disabled}
-            className={`w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 ${danger ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-700 hover:bg-slate-50'}`}
+            className={`w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 ${tone}`}
         >
-            {Icon && <Icon size={13} className={danger ? 'text-emerald-500' : 'text-slate-400'} />} {children}
+            {Icon && <Icon size={13} className={iconTone} />} {children}
         </button>
     );
 }
@@ -138,16 +146,24 @@ export default function SalesOrderPreview({
     onOpenEmailModal,
     onRecordPayment,
     onPrintVoucher,
+    onChanged,
     isPrinting = false,
 }) {
     const [order, setOrder] = useState(null);
     const [loadState, setLoadState] = useState('loading');
     const [activeTab, setActiveTab] = useState('payments');
     const { canEdit } = usePermission('SALES');
+    // Confirm / cancel are gated server-side on sales.order edit; mirror that.
+    const { canEdit: canEditModule, canApprove } = usePermissions();
+    const canRunSteps = canEditModule('sales.order');
 
-    const fetchOrder = useCallback(async () => {
+    const [step, setStep] = useState(null);
+    const [stepBusy, setStepBusy] = useState(false);
+    const [stepError, setStepError] = useState('');
+
+    const fetchOrder = useCallback(async ({ quiet = false } = {}) => {
         if (!orderId) return;
-        setLoadState('loading');
+        if (!quiet) setLoadState('loading');
         try {
             const data = await getSalesOrderById(orderId);
             if (!data) { setLoadState('not-found'); return; }
@@ -164,7 +180,31 @@ export default function SalesOrderPreview({
     // Initial fetch-by-id on mount/orderId-change — setState inside drives the
     // loading/ready/error state machine. Reset the tab on order switch.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    useEffect(() => { fetchOrder(); setActiveTab('payments'); }, [fetchOrder]);
+    useEffect(() => { fetchOrder(); setActiveTab('payments'); setStep(null); setStepError(''); }, [fetchOrder]);
+
+    const openStep = (kind) => { setStepError(''); setStep(kind); };
+    const closeStep = () => { if (!stepBusy) { setStep(null); setStepError(''); } };
+
+    const runStep = async ({ remarks }) => {
+        if (!order?.id || !step) return;
+        setStepBusy(true);
+        setStepError('');
+        try {
+            if (step === 'confirm') await confirmSalesOrder(order.id);
+            else await cancelSalesOrder(order.id, remarks);
+            setStep(null);
+            toast.success(`${order.soNumber} ${step === 'confirm' ? 'confirmed — stock reserved' : 'cancelled'}.`);
+            await fetchOrder({ quiet: true });
+            onChanged?.();
+        } catch (err) {
+            // Stock short, batch picks incomplete, an advance held, a live delivery note, or someone
+            // else moved the order first: say so in the dialog and show where the order is now.
+            setStepError(err?.response?.data?.message || err?.response?.data?.error || err?.message || 'The step could not be completed.');
+            if (err?.response?.status === 409) fetchOrder({ quiet: true });
+        } finally {
+            setStepBusy(false);
+        }
+    };
 
     const { receipts, loading: receiptsLoading, error: receiptsError, refetch: refetchReceipts } = useSalesOrderReceipts(order);
 
@@ -209,12 +249,29 @@ export default function SalesOrderPreview({
     const notes = order?.customerNotes || order?.notes || '';
     const shippingAddress = order?.shippingAddress || (customer ? resolveDefaultShippingAddress(customer) : '');
 
+    const lifecycle = getSalesOrderLifecycle(order, { balanceDue });
+    // A draft's next step (Confirm) is the header's primary button; otherwise Print is.
+    const orderStatus = String(order?.status || '').toUpperCase();
+    // Same gate as the editor's Confirm Order button (approve on sales).
+    const canConfirm = canRunSteps && canApprove('sales') && orderStatus === 'DRAFT';
+    // Shown while the order could be cancelled at all; an advance or a live delivery note is
+    // explained inside the dialog (and refused by the server).
+    const canCancel = canRunSteps && ['DRAFT', 'CONFIRMED', 'PARTIALLY_PAID', 'FULLY_PAID'].includes(orderStatus);
+
+    const lifecycleActions = {
+        recordPayment: canRecordPayment && { label: 'Record Advance', icon: DollarSign, onClick: () => onRecordPayment?.(order) },
+        edit: canEditOrder && { label: 'Open order', icon: Edit, onClick: () => onEdit?.(order) },
+        confirm: canConfirm && { label: 'Confirm order', icon: CheckCircle2, onClick: () => openStep('confirm') },
+    };
+
     // ── Section 1: Transaction header ──
     const secondaryActions = (
         <>
+            {canConfirm && canPrint && <MenuItem onClick={() => onPrint?.(order)} icon={Printer}>Print</MenuItem>}
             {canEmail && <MenuItem onClick={() => onOpenEmailModal?.(order)} icon={Mail}>Email</MenuItem>}
             {canEditOrder && <MenuItem onClick={() => onEdit?.(order)} icon={Edit}>Edit</MenuItem>}
-            {canRecordPayment && <MenuItem onClick={() => onRecordPayment?.(order)} icon={DollarSign} danger>Record Advance</MenuItem>}
+            {canRecordPayment && <MenuItem onClick={() => onRecordPayment?.(order)} icon={DollarSign} positive>Record Advance</MenuItem>}
+            {canCancel && <MenuItem onClick={() => openStep('cancel')} icon={Ban} danger>Cancel Order</MenuItem>}
         </>
     );
 
@@ -244,8 +301,17 @@ export default function SalesOrderPreview({
 
                 {/* Action toolbar (md+; mobile uses the sticky bar) */}
                 <div className="hidden md:flex flex-wrap items-center justify-end gap-2 shrink-0 max-w-full">
-                    {canPrint && (
+                    {canConfirm ? (
+                        <button onClick={() => openStep('confirm')} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold">
+                            <CheckCircle2 size={13} /> Confirm Order
+                        </button>
+                    ) : canPrint && (
                         <button onClick={() => onPrint?.(order)} disabled={isPrinting} className="h-8 px-3 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center gap-1.5 text-xs font-bold disabled:opacity-50">
+                            <Printer size={13} /> Print
+                        </button>
+                    )}
+                    {canConfirm && canPrint && (
+                        <button onClick={() => onPrint?.(order)} disabled={isPrinting} title="Print sales order" className="hidden xl:flex h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 items-center gap-1.5 text-xs font-medium disabled:opacity-50">
                             <Printer size={13} /> Print
                         </button>
                     )}
@@ -271,6 +337,11 @@ export default function SalesOrderPreview({
                                 <DollarSign size={13} /> Record Advance
                             </button>
                         )}
+                        {canCancel && (
+                            <button onClick={() => openStep('cancel')} title="Cancel sales order" className="h-8 px-3 border border-red-200 rounded-md bg-white hover:bg-red-50 text-red-600 flex items-center gap-1.5 text-xs font-medium">
+                                <Ban size={13} /> Cancel
+                            </button>
+                        )}
                     </div>
 
                     <div className="xl:hidden">
@@ -282,6 +353,7 @@ export default function SalesOrderPreview({
                     </button>
                 </div>
             </div>
+            <LifecycleStrip next={lifecycle.next} actions={lifecycleActions} />
         </div>
     );
 
@@ -404,6 +476,8 @@ export default function SalesOrderPreview({
     // ── Section 3b: Right rail ──
     const rightRail = order && (
         <>
+            <SalesLifecycleCard rows={lifecycle.rows} />
+
             <RailCard title="Customer Information" icon={User} collapsible defaultOpen>
                 <div className="divide-y divide-slate-50">
                     <InfoRow label="Name" value={order.customerName} />
@@ -422,6 +496,9 @@ export default function SalesOrderPreview({
                     <InfoRow label="Expected Delivery" value={order.expectedDeliveryDate ? formatDisplayDate(order.expectedDeliveryDate) : ''} />
                     <InfoRow label="Payment Method" value={order.paymentMethod} />
                     <InfoRow label="Reference" value={order.paymentReference} copyable copyLabel="Reference" />
+                    {order.confirmedBy && <InfoRow label="Confirmed By" value={order.confirmedBy} />}
+                    {order.cancelledBy && <InfoRow label="Cancelled By" value={order.cancelledBy} />}
+                    {order.cancellationReason && <InfoRow label="Cancellation Reason" value={order.cancellationReason} />}
                 </div>
             </RailCard>
 
@@ -443,11 +520,20 @@ export default function SalesOrderPreview({
     // Mobile-only action bar.
     const mobileActionBar = order && (
         <div className="flex items-center gap-2">
-            {canPrint && (
+            {canConfirm && (
+                <button onClick={() => openStep('confirm')} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold">
+                    <CheckCircle2 size={14} /> Confirm
+                </button>
+            )}
+            {canPrint && (canConfirm ? (
+                <button onClick={() => onPrint?.(order)} disabled={isPrinting} aria-label="Print" className="h-10 w-10 border border-slate-300 rounded-md bg-white text-slate-700 flex items-center justify-center disabled:opacity-50">
+                    <Printer size={15} />
+                </button>
+            ) : (
                 <button onClick={() => onPrint?.(order)} disabled={isPrinting} className="flex-1 h-10 rounded-md bg-[#F5C742] hover:bg-[#E5B732] text-slate-900 flex items-center justify-center gap-1.5 text-xs font-bold disabled:opacity-50">
                     <Printer size={14} /> Print
                 </button>
-            )}
+            ))}
             {canRecordPayment && (
                 <button onClick={() => onRecordPayment?.(order)} className="flex-1 h-10 border border-emerald-300 rounded-md bg-emerald-50 text-emerald-700 flex items-center justify-center gap-1.5 text-xs font-bold">
                     <DollarSign size={14} /> Advance
@@ -468,19 +554,37 @@ export default function SalesOrderPreview({
                     <Edit size={15} />
                 </button>
             )}
+            {canCancel && (
+                <button onClick={() => openStep('cancel')} aria-label="Cancel order" className="h-10 w-10 border border-red-200 rounded-md bg-white text-red-600 flex items-center justify-center">
+                    <Ban size={15} />
+                </button>
+            )}
         </div>
     );
 
     return (
-        <RecordPreviewShell
-            loadState={loadState}
-            onBack={onBack}
-            onRetry={fetchOrder}
-            headerContent={headerContent}
-            summaryContent={summaryContent}
-            primaryContent={primaryContent}
-            rightRail={rightRail}
-            mobileActionBar={mobileActionBar}
-        />
+        <>
+            <RecordPreviewShell
+                loadState={loadState}
+                onBack={onBack}
+                onRetry={() => fetchOrder()}
+                headerContent={headerContent}
+                summaryContent={summaryContent}
+                primaryContent={primaryContent}
+                rightRail={rightRail}
+                mobileActionBar={mobileActionBar}
+            />
+            {step && order && (
+                <SalesOrderWorkflowDialog
+                    key={`${order.id}-${step}`}
+                    kind={step}
+                    order={order}
+                    busy={stepBusy}
+                    error={stepError}
+                    onCancel={closeStep}
+                    onConfirm={runStep}
+                />
+            )}
+        </>
     );
 }

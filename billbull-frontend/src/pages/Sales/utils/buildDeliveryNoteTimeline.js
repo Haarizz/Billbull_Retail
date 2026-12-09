@@ -1,8 +1,10 @@
 import { formatDisplayDate } from '@billbull/shared/utils/dateUtils';
 
 // Builds a fulfillment timeline for a delivery note from data already on the
-// fetched entity — created → dispatched → delivered (with receiver), plus any
-// audit dates the entity carries. No fabricated events.
+// fetched entity — created → dispatched → delivered (with receiver) → cancelled.
+// Uses the workflow stamps (V172: who dispatched / recorded delivery / cancelled, and
+// when) where the note has them; older notes fall back to the dates they carry.
+// No fabricated events.
 export function buildDeliveryNoteTimeline(dn) {
     if (!dn) return [];
     const events = [];
@@ -18,30 +20,31 @@ export function buildDeliveryNoteTimeline(dn) {
 
     const s = String(dn.status || '').toUpperCase();
 
-    if (dn.dispatchedDate || s === 'DISPATCHED' || s === 'DELIVERED') {
+    if (dn.dispatchedAt || dn.dispatchedDate || s === 'DISPATCHED' || s === 'DELIVERED') {
         events.push({
             key: 'dispatched',
-            label: 'Dispatched',
-            date: dn.dispatchedDate || dn.updatedAt || null,
-            by: dn.driverName ? `Driver: ${dn.driverName}` : null,
+            label: 'Dispatched' + (dn.driverName ? ` — driver ${dn.driverName}` : ''),
+            date: dn.dispatchedAt || dn.dispatchedDate || dn.updatedAt || null,
+            by: dn.dispatchedBy || null,
         });
     }
 
-    if (dn.receivedDate || s === 'DELIVERED') {
+    if (dn.deliveredAt || dn.receivedDate || s === 'DELIVERED') {
         events.push({
             key: 'delivered',
-            label: 'Delivered' + (dn.receivedBy ? ` — received by ${dn.receivedBy}` : ''),
-            date: dn.receivedDate || dn.updatedAt || null,
-            by: null,
+            label: 'Delivered' + (dn.receivedBy ? ` — received by ${dn.receivedBy}` : '')
+                + (dn.deliveryRemarks ? ` (${dn.deliveryRemarks})` : ''),
+            date: dn.deliveredAt || dn.receivedDate || dn.updatedAt || null,
+            by: dn.deliveredBy || null,
         });
     }
 
-    if (s === 'CANCELLED') {
+    if (s === 'CANCELLED' || dn.cancelledAt) {
         events.push({
             key: 'cancelled',
-            label: 'Cancelled',
-            date: dn.updatedAt || dn.cancelledDate || null,
-            by: dn.updatedBy || null,
+            label: 'Cancelled' + (dn.cancellationReason ? ` — ${dn.cancellationReason}` : ''),
+            date: dn.cancelledAt || dn.updatedAt || dn.cancelledDate || null,
+            by: dn.cancelledBy || dn.updatedBy || null,
         });
     }
 

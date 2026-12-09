@@ -2,14 +2,17 @@ import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import {
     X, Edit, Printer, Download, Mail, DollarSign, Copy, Clock, History,
     User, MessageSquare, MessageCircle, Receipt,
-    Building2, Link2, CheckCircle2, AlertCircle, MoreHorizontal, ChevronDown,
+    Building2, Link2, CheckCircle2, AlertCircle, MoreHorizontal, ChevronDown, Ban,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import SalesInvoiceWorkflowDialog, { invoiceCancelBlocker } from './SalesInvoiceWorkflowDialog';
+import { usePermissions } from '@billbull/shared/context/PermissionContext';
 import RecordPreviewShell from './RecordPreviewShell';
 import PaymentHistorySection from './PaymentHistorySection';
 import PrintTemplateMenu from './PrintTemplateMenu';
 import InvoiceHistoryModal from './InvoiceHistoryModal';
 import InvoiceItemsTable from './InvoiceItemsTable';
-import { getSalesInvoiceById } from '@billbull/shared/api/salesInvoiceApi';
+import { getSalesInvoiceById, cancelSalesInvoice } from '@billbull/shared/api/salesInvoiceApi';
 import { getSalesInvoiceHistory } from '../../../api/salesInvoiceHistoryApi';
 import { getInvoicePaymentSummaries } from '@billbull/shared/api/salesPaymentApi';
 import { buildPaymentBlockFromRecords } from '@billbull/shared/pages/Sales/POS/payments/paymentPresentation';
@@ -19,6 +22,7 @@ import { useInvoiceThermalPrint } from '../../../hooks/useInvoiceThermalPrint';
 import { getInvoiceStatusBadge, resolveInvoiceSourceType, getInvoiceTypeBadge } from '../utils/invoiceStatusBadge';
 import { getAvailableInvoiceActions } from '../utils/invoiceActionRules';
 import { buildInvoiceTimeline } from '../utils/buildInvoiceTimeline';
+import { getInvoiceLifecycle, SalesLifecycleCard, LifecycleStrip } from './SalesDocumentLifecycle';
 import { resolveCustomer, resolveDefaultShippingAddress } from '../../../utils/customerResolution';
 import { formatDisplayDate } from '@billbull/shared/utils/dateUtils';
 import { copyToClipboard } from '../../../utils/clipboard';
@@ -59,16 +63,19 @@ function OverflowMenu({ children, label = 'More' }) {
     );
 }
 
-function MenuItem({ onClick, icon: Icon, children, disabled, danger }) {
+// positive = emerald (Record Payment), danger = red (Cancel).
+function MenuItem({ onClick, icon: Icon, children, disabled, danger = false, positive = false }) {
+    const tone = danger ? 'text-red-600 hover:bg-red-50' : positive ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-700 hover:bg-slate-50';
+    const iconTone = danger ? 'text-red-500' : positive ? 'text-emerald-500' : 'text-slate-400';
     return (
         <button
             type="button"
             role="menuitem"
             onClick={onClick}
             disabled={disabled}
-            className={`w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 ${danger ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-700 hover:bg-slate-50'}`}
+            className={`w-full px-3 py-2 flex items-center gap-2 text-xs font-medium text-left disabled:opacity-40 ${tone}`}
         >
-            {Icon && <Icon size={13} className={danger ? 'text-emerald-500' : 'text-slate-400'} />} {children}
+            {Icon && <Icon size={13} className={iconTone} />} {children}
         </button>
     );
 }
@@ -152,6 +159,7 @@ export default function TransactionPreview({
     onRecordPayment,
     onPrintVoucher,
     isPrinting = false,
+    onChanged,
 }) {
     const [invoice, setInvoice] = useState(null);
     const [loadState, setLoadState] = useState('loading');
@@ -160,9 +168,16 @@ export default function TransactionPreview({
     const { canEdit } = usePermission('SALES');
     const { company } = useCompany();
 
-    const fetchInvoice = useCallback(async () => {
+    // Cancel is gated like the server endpoint (sales.invoice edit).
+    const { canEdit: canEditModule } = usePermissions();
+    const canRunSteps = canEditModule('sales.invoice');
+    const [step, setStep] = useState(null);
+    const [stepBusy, setStepBusy] = useState(false);
+    const [stepError, setStepError] = useState('');
+
+    const fetchInvoice = useCallback(async ({ quiet = false } = {}) => {
         if (!invoiceId) return;
-        setLoadState('loading');
+        if (!quiet) setLoadState('loading');
         try {
             const data = await getSalesInvoiceById(invoiceId);
             if (!data) { setLoadState('not-found'); return; }
@@ -180,7 +195,31 @@ export default function TransactionPreview({
     // intentional (drives the loading/ready/error state machine for this fetch).
     // Reset the active tab so switching invoices doesn't leave a stale tab open.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    useEffect(() => { fetchInvoice(); setActiveTab('payments'); }, [fetchInvoice]);
+    useEffect(() => { fetchInvoice(); setActiveTab('payments'); setStep(null); setStepError(''); }, [fetchInvoice]);
+
+    const openStep = (kind) => { setStepError(''); setStep(kind); };
+    const closeStep = () => { if (!stepBusy) { setStep(null); setStepError(''); } };
+
+    const runStep = async ({ remarks }) => {
+        if (!invoice?.id || step !== 'cancel') return;
+        setStepBusy(true);
+        setStepError('');
+        try {
+            await cancelSalesInvoice(invoice.id, remarks);
+            setStep(null);
+            toast.success(`${invoice.invoiceNumber} cancelled.`);
+            await fetchInvoice({ quiet: true });
+            onChanged?.();
+        } catch (err) {
+            // A payment, return or closed day the preview could not see, a locked period, or
+            // someone else moved the invoice first: say so in the dialog and show where it is now.
+            const data = err?.response?.data;
+            setStepError((typeof data === 'string' && data) || data?.message || data?.error || err?.message || 'The invoice could not be cancelled.');
+            if (err?.response?.status === 409) fetchInvoice({ quiet: true });
+        } finally {
+            setStepBusy(false);
+        }
+    };
 
     // How this sale was actually paid, reconstructed from its recorded tender rows. The
     // invoice's own paymentMode text is only a label — it cannot say how much went on each
@@ -293,6 +332,16 @@ export default function TransactionPreview({
         ? (invoice.salespersonEmployeeCode ? `${invoice.salespersonName} (${invoice.salespersonEmployeeCode})` : invoice.salespersonName)
         : (invoice?.salesperson && invoice.salesperson !== createdBy ? invoice.salesperson : '');
 
+    // Cancel is offered only when it would go through; otherwise the dialog would just say
+    // "use a sales return", which the Returns screen already is.
+    const canCancel = canRunSteps && Boolean(invoice) && !invoiceCancelBlocker(invoice);
+
+    const lifecycle = getInvoiceLifecycle(invoice, { balanceDue, createdBy: invoice?.createdBy || createdBy });
+    const lifecycleActions = {
+        recordPayment: canRecordPayment && { label: 'Record Payment', icon: DollarSign, onClick: () => onRecordPayment?.(invoice) },
+        edit: canEditInvoice && { label: 'Open to confirm', icon: Edit, onClick: () => onEdit?.(invoice) },
+    };
+
     // ── Section 1: Transaction header — identity + the single action toolbar ──
     // Toolbar responsiveness:
     //  • ≥xl: all actions inline.
@@ -304,8 +353,9 @@ export default function TransactionPreview({
             {canEmail && <MenuItem onClick={() => onOpenEmailModal?.(invoice)} icon={Mail}>Email</MenuItem>}
             {canEmail && onWhatsApp && <MenuItem onClick={() => onWhatsApp(invoice)} icon={MessageCircle}>WhatsApp</MenuItem>}
             {canEditInvoice && <MenuItem onClick={() => onEdit?.(invoice)} icon={Edit}>Edit</MenuItem>}
-            {canRecordPayment && <MenuItem onClick={() => onRecordPayment?.(invoice)} icon={DollarSign} danger>Record Payment</MenuItem>}
+            {canRecordPayment && <MenuItem onClick={() => onRecordPayment?.(invoice)} icon={DollarSign} positive>Record Payment</MenuItem>}
             <MenuItem onClick={() => setHistoryOpen(true)} icon={History}>History</MenuItem>
+            {canCancel && <MenuItem onClick={() => openStep('cancel')} icon={Ban} danger>Cancel Invoice</MenuItem>}
         </>
     );
 
@@ -382,6 +432,11 @@ export default function TransactionPreview({
                         <button onClick={() => setHistoryOpen(true)} title="View history" className="h-8 px-3 border border-slate-300 rounded-md bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 text-xs font-medium">
                             <History size={13} /> History
                         </button>
+                        {canCancel && (
+                            <button onClick={() => openStep('cancel')} title="Cancel invoice" className="h-8 px-3 border border-red-200 rounded-md bg-white hover:bg-red-50 text-red-600 flex items-center gap-1.5 text-xs font-medium">
+                                <Ban size={13} /> Cancel
+                            </button>
+                        )}
                     </div>
 
                     {/* md–xl: secondary actions collapse into "More" */}
@@ -394,6 +449,7 @@ export default function TransactionPreview({
                     </button>
                 </div>
             </div>
+            <LifecycleStrip next={lifecycle.next} actions={lifecycleActions} />
         </div>
     );
 
@@ -532,6 +588,8 @@ export default function TransactionPreview({
     // stacks under the workspace and the cards become accordions.
     const rightRail = invoice && (
         <>
+            <SalesLifecycleCard rows={lifecycle.rows} />
+
             <RailCard title="Customer Information" icon={User} collapsible defaultOpen>
                 <div className="divide-y divide-slate-50">
                     <InfoRow label="Name" value={invoice.customerName} />
@@ -551,6 +609,9 @@ export default function TransactionPreview({
                     <InfoRow label="Payment Terms" value={invoice.paymentTerms} />
                     <InfoRow label="Payment Mode" value={paymentBlock?.summaryLabel || invoice.paymentMode} />
                     {invoice.posCounterName && <InfoRow label="POS Counter" value={invoice.posCounterName} />}
+                    {invoice.postedAt && <InfoRow label="Confirmed By" value={[invoice.postedBy, formatDisplayDate(invoice.postedAt)].filter(Boolean).join(' · ')} />}
+                    {invoice.cancelledAt && <InfoRow label="Cancelled By" value={[invoice.cancelledBy, formatDisplayDate(invoice.cancelledAt)].filter(Boolean).join(' · ')} />}
+                    {invoice.cancellationReason && <InfoRow label="Cancellation Reason" value={invoice.cancellationReason} />}
                 </div>
             </RailCard>
 
@@ -602,6 +663,11 @@ export default function TransactionPreview({
                     <Edit size={15} />
                 </button>
             )}
+            {canCancel && (
+                <button onClick={() => openStep('cancel')} aria-label="Cancel invoice" className="h-10 w-10 border border-red-200 rounded-md bg-white text-red-600 flex items-center justify-center">
+                    <Ban size={15} />
+                </button>
+            )}
         </div>
     );
 
@@ -610,7 +676,7 @@ export default function TransactionPreview({
             <RecordPreviewShell
                 loadState={loadState}
                 onBack={onBack}
-                onRetry={fetchInvoice}
+                onRetry={() => fetchInvoice()}
                 headerContent={headerContent}
                 summaryContent={summaryContent}
                 primaryContent={primaryContent}
@@ -622,6 +688,17 @@ export default function TransactionPreview({
                     invoiceId={invoice.id}
                     invoiceNumber={invoice.invoiceNumber}
                     onClose={() => setHistoryOpen(false)}
+                />
+            )}
+            {step && invoice && (
+                <SalesInvoiceWorkflowDialog
+                    key={`${invoice.id}-${step}`}
+                    kind={step}
+                    invoice={invoice}
+                    busy={stepBusy}
+                    error={stepError}
+                    onCancel={closeStep}
+                    onConfirm={runStep}
                 />
             )}
         </>

@@ -59,9 +59,19 @@ export const advanceDeliveryNoteStatus = (id, receivedBy = "") =>
 export const deleteDeliveryNote = (id) =>
   api.delete(`/api/delivery-notes/${id}`);
 
-// CANCEL
-export const cancelDeliveryNote = (id) =>
-  api.post(`/api/delivery-notes/${id}/cancel`).then(res => res.data);
+// CANCEL — a reason is required (400 without one); an already-cancelled note is 409.
+export const cancelDeliveryNote = (id, reason) =>
+  api.post(`/api/delivery-notes/${id}/cancel`, { remarks: reason ?? null }).then(res => res.data);
+
+// DISPATCH (DRAFT → DISPATCHED)
+export const dispatchDeliveryNote = (id) =>
+  api.post(`/api/delivery-notes/${id}/dispatch`).then(res => res.data);
+
+// DELIVER (DISPATCHED → DELIVERED) with who signed for it and an optional proof-of-delivery note.
+export const deliverDeliveryNote = (id, receivedBy, remarks) =>
+  api.post(`/api/delivery-notes/${id}/deliver`, null, {
+    params: { receivedBy, ...(remarks ? { remarks } : {}) }
+  }).then(res => res.data);
 
 export const saveDeliveryNoteBatchSelection = (dnId, itemId, payload) =>
   api.post(`/api/delivery-notes/${dnId}/items/${itemId}/batch-selection`, payload).then(res => res.data);

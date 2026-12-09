@@ -19,8 +19,15 @@ export const getLposPage = async ({ page = 0, size = 30, search = "", status = "
   return res.data;
 };
 
-export const getLpoStatusCounts = async () => {
-  const res = await api.get("/api/lpos/counts");
+// Per-status counts. With no filters: all dates (tab badges). With filters: the same
+// search/date/vendor narrowing as getLposPage, so summary cards match the list.
+export const getLpoStatusCounts = async ({ search = "", dateFrom = "", dateTo = "", vendor = "" } = {}) => {
+  const params = {};
+  if (search) params.search = search;
+  if (dateFrom) params.dateFrom = dateFrom;
+  if (dateTo) params.dateTo = dateTo;
+  if (vendor) params.vendor = vendor;
+  const res = await api.get("/api/lpos/counts", { params });
   return res.data;
 };
 
@@ -48,14 +55,36 @@ export const submitLpoForApproval = async (id) => {
   return api.post(`/api/lpos/${id}/submit`);
 };
 
-export const approveLpo = async (id) => {
-  return api.post(`/api/lpos/${id}/approve`, null, {
-    params: { approvedBy: "SYSTEM" }
-  });
+// The approver is taken from the signed-in user on the server; remarks are optional.
+export const approveLpo = async (id, remarks = "") => {
+  return api.post(`/api/lpos/${id}/approve`, { remarks });
 };
 
-export const rejectLpo = async (id) => {
-  return api.post(`/api/lpos/${id}/reject`);
+export const rejectLpo = async (id, remarks = "") => {
+  return api.post(`/api/lpos/${id}/reject`, { remarks });
+};
+
+// Emails an approved LPO to the vendor: htmlBody is the message, pdfHtml the print
+// HTML the server turns into the PDF attachment. An APPROVED LPO becomes
+// SENT_TO_VENDOR unless markSent is false. Resolves { message, markedSent }.
+export const sendLpoEmail = async (
+  id,
+  { toEmail = "", subject = "", htmlBody = "", inlineAttachments = [], pdfHtml, markSent = true } = {}
+) => {
+  try {
+    const res = await api.post(`/api/lpos/${id}/send-email`, {
+      toEmail, subject, htmlBody, inlineAttachments, pdfHtml, markSent,
+    });
+    return res.data;
+  } catch (err) {
+    const data = err?.response?.data;
+    throw new Error((typeof data === "string" && data) || data?.message || "Failed to send email");
+  }
+};
+
+// Marks an APPROVED LPO as sent to the vendor without emailing it.
+export const markLpoSentToVendor = async (id) => {
+  return api.post(`/api/lpos/${id}/send-to-vendor`);
 };
 
 export const deleteLpo = async (lpoNumber) => {

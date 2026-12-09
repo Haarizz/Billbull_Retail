@@ -3,6 +3,7 @@ import { CloudOff, Cloud, Printer, RefreshCw, X } from 'lucide-react';
 import {
   canEnrollHere, enrollThisTill, estimatedServerNow, maybePrepare, retryReviewRecords, runSync, subscribeOffline,
 } from './offlineRuntime';
+import StoreHubSection from './StoreHubSection';
 import { OfflineReceiptPrintBusy, printOfflineReceipt, wasSentToPrinter } from './offlineReceiptPrint';
 
 const money = (minor) => `AED ${((minor || 0) / 100).toFixed(2)}`;
@@ -30,6 +31,7 @@ const SYNC_LABEL = {
   SYNCED: 'Synced',
   REVIEW: 'Needs supervisor',
   REJECTED: 'Rejected · needs supervisor',
+  RESOLVED: 'Closed by supervisor · not posted',
 };
 const SYNC_TONE = {
   PENDING: 'text-amber-700 bg-amber-50 border-amber-200',
@@ -39,6 +41,7 @@ const SYNC_TONE = {
   SYNCED: 'text-emerald-700 bg-emerald-50 border-emerald-200',
   REVIEW: 'text-red-700 bg-red-50 border-red-200',
   REJECTED: 'text-red-700 bg-red-50 border-red-200',
+  RESOLVED: 'text-slate-600 bg-slate-50 border-slate-200',
 };
 
 export function useOfflineState() {
@@ -130,6 +133,9 @@ export default function OfflineStatusPanel() {
               <Row label="Needs supervisor" value={String(attention)} testid="offline-attention" strong={attention > 0} />
               <Row label="Synchronization" value={s.syncing ? 'Synchronizing…' : s.lastSyncError ? `Failed: ${s.lastSyncError}` : s.lastSyncAt ? `Last ${new Date(s.lastSyncAt).toLocaleTimeString()}` : '—'} testid="offline-sync" />
             </dl>
+            {s.leaseNotice && (
+              <p className="mt-3 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700" role="alert" data-testid="offline-lease-notice">{s.leaseNotice}</p>
+            )}
             {s.needsSignIn && (
               <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">The server is back. Sign in again to synchronise the offline sales.</p>
             )}
@@ -144,6 +150,7 @@ export default function OfflineStatusPanel() {
               {!offline && <Btn testid="offline-sync-now" busy={busy === 'sync'} onClick={() => act('sync', runSync)}>Sync now</Btn>}
               {!offline && attention > 0 && <Btn busy={busy === 'retry'} onClick={() => act('retry', retryReviewRecords)}>Retry review items</Btn>}
             </div>
+            <StoreHubSection hub={s.hub} canManage={canEnrollHere()} enrolled={!!s.device} />
             {s.outbox.recent?.length > 0 && (
               <ul className="mt-4 space-y-1.5" data-testid="offline-sales-list">
                 {s.outbox.recent.map((r) => (

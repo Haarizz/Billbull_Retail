@@ -133,7 +133,7 @@ export const updateOutboxSync = (rid, patch) => runTx(['outbox'], 'readwrite', (
     const row = req.result;
     if (!row) { box.error = new OfflineStorageError(`Offline sale ${rid} is missing`); return; }
     const allowed = ['syncState', 'syncCode', 'syncMessage', 'invoiceId', 'invoiceNumber', 'syncedAt', 'attempts',
-      'lastAttemptAt', 'printState', 'printError', 'lastPrintAt', 'printCount'];
+      'lastAttemptAt', 'printState', 'printError', 'lastPrintAt', 'printCount', 'hubCopiedAt', 'hubCopiedTo'];
     const next = { ...row };
     for (const k of allowed) if (k in patch) next[k] = patch[k];
     s.outbox.put(next);
