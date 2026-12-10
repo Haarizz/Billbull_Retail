@@ -24,6 +24,7 @@ const Putaway = () => {
   const [warehouseId, setWarehouseId] = useState('');
   const [source, setSource] = useState(RECEIVING); // RECEIVING or a bin id
   const [binOptions, setBinOptions] = useState([]);
+  const [binsLoaded, setBinsLoaded] = useState(false);
   const [contents, setContents] = useState(null);
   const [selections, setSelections] = useState({});
   const [remarks, setRemarks] = useState('');
@@ -83,8 +84,11 @@ const Putaway = () => {
   useEffect(() => {
     if (!warehouseId) return undefined;
     let cancelled = false;
+    setBinsLoaded(false);
     Promise.all([getWarehouseBins(warehouseId), getWarehouseZones(warehouseId)])
-      .then(([bins, zones]) => { if (!cancelled) setBinOptions(binOptionsForWarehouse(bins, zones)); })
+      .then(([bins, zones]) => {
+        if (!cancelled) { setBinOptions(binOptionsForWarehouse(bins, zones)); setBinsLoaded(true); }
+      })
       .catch(() => { if (!cancelled) setBinOptions([]); });
     return () => { cancelled = true; };
   }, [warehouseId]);
@@ -122,6 +126,8 @@ const Putaway = () => {
   const rows = useMemo(() => contents?.rows || [], [contents]);
   const sourceBinId = contents?.binId || null;
   const destinationOptions = binOptions.filter(o => Number(o.value) !== Number(sourceBinId));
+  // Only once the bin list has loaded, so the hint does not flash while it is in flight.
+  const noDestination = binsLoaded && destinationOptions.length === 0;
   const selectedRows = rows.filter(r => selections[rowKey(r)]?.selected);
   const errors = Object.fromEntries(rows.map(r => [rowKey(r), selectionError(r, selections[rowKey(r)], sourceBinId)]));
   const hasErrors = selectedRows.some(r => errors[rowKey(r)]);
@@ -255,6 +261,13 @@ const Putaway = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
+              {noDestination && (
+                <div className="mx-5 mt-3 flex items-center gap-2 rounded-lg border border-[#FDE6A9] bg-[#FFF8E7] px-3 py-2 text-xs text-slate-700">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                  There are no other bins in this warehouse to move stock to. Add bins in Warehouses &amp; Storages
+                  {noBins ? ', and change its bin control from "Warehouse only"' : ''} to use putaway.
+                </div>
+              )}
               <table className="w-full min-w-[960px] text-sm">
                 <thead className="bg-slate-50 text-slate-500 text-xs">
                   <tr>
@@ -306,11 +319,11 @@ const Putaway = () => {
                           <div className="text-[10px] text-slate-400">of {r.availableQuantity}</div>
                         </td>
                         <td className="p-3">
-                          <select aria-label={`Destination for ${r.productCode}`} disabled={disabled}
+                          <select aria-label={`Destination for ${r.productCode}`} disabled={disabled || noDestination}
                             value={sel.toBinId || ''}
                             onChange={e => update(r, { toBinId: e.target.value ? Number(e.target.value) : null, selected: true })}
-                            className="w-full max-w-[280px] border border-slate-200 rounded px-2 py-1 text-xs bg-white">
-                            <option value="">Choose bin…</option>
+                            className="w-full max-w-[280px] border border-slate-200 rounded px-2 py-1 text-xs bg-white disabled:bg-slate-50 disabled:text-slate-400">
+                            <option value="">{noDestination ? 'No other bins in this warehouse' : 'Choose bin…'}</option>
                             {destinationOptions.map(o => (
                               <option key={o.value} value={o.value}>
                                 {o.label}{Number(o.value) === Number(r.homeBinId) ? '  (home bin)' : ''}
