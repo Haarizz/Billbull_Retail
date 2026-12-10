@@ -53,6 +53,49 @@ class LiveClientsSummaryTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void carriesTheSalesPulseAndSumsSalesPerCurrency() throws Exception {
+        String body = """
+                {"devices":[{"userId":1,"username":"asma","app":"POS_DESKTOP","online":true,"lastSeenAt":"2026-12-10T10:00:00Z"}],
+                 "openPosSessions":[{"id":30,"cashier":"asma"},{"id":31,"cashier":"ravi"}],
+                 "salesPulse":{"currency":"AED",
+                   "today":{"invoices":12,"amount":1530.25,"last15MinInvoices":2},
+                   "yesterday":{"sameTimeAmount":1200.00},
+                   "returns":{"count":1,"amount":30.00},
+                   "sessions":[{"sessionId":30,"invoices":9,"amount":990.50,"lastSaleAt":"2026-12-10T09:58:00Z"}]},
+                 "errors":{}}
+                """;
+        Map<String, Object> busy = LiveClientsService.summarize(tenant("UP"), new AgentResponse(200, mapper.readTree(body), 40, null), mapper);
+        Map<String, Object> quiet = LiveClientsService.summarize(tenant("UP"), new AgentResponse(200, mapper.readTree("""
+                {"devices":[],"salesPulse":{"currency":"AED","today":{"invoices":0,"amount":0,"last15MinInvoices":0},
+                 "yesterday":{"sameTimeAmount":100.5}}}
+                """), 40, null), mapper);
+        Map<String, Object> omr = LiveClientsService.summarize(tenant("UP"), new AgentResponse(200, mapper.readTree("""
+                {"devices":[],"salesPulse":{"currency":"OMR","today":{"invoices":1,"amount":5.5,"last15MinInvoices":0}}}
+                """), 40, null), mapper);
+        Map<String, Object> old = LiveClientsService.summarize(tenant("UP"), new AgentResponse(200, mapper.readTree("{\"devices\":[]}"), 40, null), mapper);
+
+        assertThat(busy.get("selling")).isEqualTo(true);
+        assertThat(quiet.get("selling")).isEqualTo(false);
+        assertThat(old.get("salesPulse")).isNull();
+        List<Map<String, Object>> sessions = (List<Map<String, Object>>) busy.get("openPosSessions");
+        assertThat(sessions.get(0).get("salesInvoices")).isEqualTo(9L);
+        assertThat((java.math.BigDecimal) sessions.get(0).get("salesAmount")).isEqualByComparingTo("990.50");
+        assertThat(sessions.get(1).get("salesInvoices")).isEqualTo(0L);
+
+        Map<String, Object> totals = LiveClientsService.totals(List.of(busy, quiet, omr, old));
+        assertThat(totals.get("clientsSelling")).isEqualTo(1);
+        assertThat(totals.get("clientsSoldToday")).isEqualTo(2);
+        assertThat(totals.get("clientsWithSales")).isEqualTo(3);
+        assertThat(totals.get("salesInvoices")).isEqualTo(13L);
+        Map<String, java.math.BigDecimal> amount = (Map<String, java.math.BigDecimal>) totals.get("salesAmount");
+        assertThat(amount.get("AED")).isEqualByComparingTo("1530.25");
+        assertThat(amount.get("OMR")).isEqualByComparingTo("5.5");
+        assertThat(((Map<String, java.math.BigDecimal>) totals.get("yesterdaySameTimeAmount")).get("AED")).isEqualByComparingTo("1300.5");
+        assertThat(((Map<String, java.math.BigDecimal>) totals.get("returnsAmount")).get("AED")).isEqualByComparingTo("30");
+    }
+
+    @Test
     void namesWhyAClientCannotReport() throws Exception {
         assertThat(LiveClientsService.summarize(tenant(null), null, mapper).get("connection")).isEqualTo("NOT_CONFIGURED");
         assertThat(conn(tenant("UP"), new AgentResponse(0, null, 4000, "refused"))).isEqualTo("UNREACHABLE");

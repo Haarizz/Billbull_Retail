@@ -19,8 +19,19 @@ import {
   sinceLabel,
   sortClients,
   sparkPoints,
+  SELLING_WINDOW_MIN,
+  barScale,
+  clientsCsv,
+  currencyOf,
+  fleetChange,
+  fleetHourly,
+  formatMoney,
+  formatMoneyMap,
+  salesLeaders,
+  salesToday,
+  vsYesterday,
 } from './live/liveLogic';
-import { Activity, Cpu, MonitorSmartphone, Receipt, Store, Wallet } from 'lucide-react';
+import { Activity, Cpu, Download, MonitorSmartphone, Receipt, Store, TrendingUp, Wallet } from 'lucide-react';
 
 const cx = (...c) => c.filter(Boolean).join(' ');
 
@@ -116,6 +127,219 @@ function ActivityChart({ history }) {
   );
 }
 
+function SellingPill() {
+  return (
+    <span title={`Rang up a sale in the last ${SELLING_WINDOW_MIN} minutes`} className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
+      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />Selling
+    </span>
+  );
+}
+
+function Delta({ pct, suffix = 'vs yesterday' }) {
+  if (pct == null) return null;
+  const up = pct > 0;
+  const flat = pct === 0;
+  return (
+    <span className={cx('whitespace-nowrap font-medium', flat ? 'text-slate-500' : up ? 'text-emerald-700' : 'text-red-600')} title={`Compared with yesterday up to the same time of day`}>
+      {flat ? '±0%' : `${up ? '▲' : '▼'} ${Math.abs(pct)}%`}{suffix ? <span className="font-normal text-slate-400"> {suffix}</span> : null}
+    </span>
+  );
+}
+
+/** Vertical bars for a series of {amount, invoices}; `label(p, i)` names each bar under it. */
+function Bars({ series, label, currency, height = 96, highlight }) {
+  const scale = barScale(series);
+  if (!series?.length || scale.every((v) => v === 0)) return <p className="py-6 text-center text-sm text-slate-400">No sales yet.</p>;
+  return (
+    <div>
+      <div className="flex items-end gap-[3px]" style={{ height }}>
+        {series.map((p, i) => (
+          <div key={i} className="group relative flex h-full flex-1 items-end">
+            <div
+              className={cx('w-full rounded-t-sm transition-colors', highlight?.(p, i) ? 'bg-amber-500' : 'bg-amber-300/80 group-hover:bg-amber-400')}
+              style={{ height: `${Math.max(scale[i] * 100, p.invoices > 0 ? 3 : 0)}%` }}
+            />
+            <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded bg-slate-900 px-2 py-1 text-[11px] text-white shadow group-hover:block">
+              {label(p, i)}: {formatMoney(p.amount, currency)} · {p.invoices} inv
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-1 flex gap-[3px] text-[10px] text-slate-400">
+        {series.map((p, i) => <div key={i} className="flex-1 truncate text-center">{label(p, i, true)}</div>)}
+      </div>
+    </div>
+  );
+}
+
+const hourLabel = (p, _i, short) => (short ? (p.hour % 3 === 0 ? String(p.hour).padStart(2, '0') : '') : `${String(p.hour).padStart(2, '0')}:00–${String(p.hour + 1).padStart(2, '0')}:00`);
+const dayLabel = (p, i, short) => {
+  const d = new Date(`${p.date}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return p.date;
+  return short ? d.toLocaleDateString([], { weekday: 'short' }) : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+};
+
+function BreakdownTable({ title, rows, nameOf, currency, total, extra }) {
+  if (!rows?.length) return null;
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white">
+      <h4 className="border-b border-slate-100 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h4>
+      <ul className="divide-y divide-slate-50">
+        {rows.map((r, i) => {
+          const share = Number(total) > 0 ? Math.round((Number(r.amount) / Number(total)) * 100) : 0;
+          return (
+            <li key={i} className="px-3 py-2 text-sm">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="min-w-0 truncate text-slate-800" title={nameOf(r)}>{nameOf(r)}</span>
+                <span className="shrink-0 tabular-nums font-medium text-slate-900">{formatMoney(r.amount, currency)}</span>
+              </div>
+              <div className="mt-1 flex items-center gap-2">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-amber-400" style={{ width: `${share}%` }} /></div>
+                <span className="w-24 shrink-0 text-right text-[11px] tabular-nums text-slate-500">{r.invoices} inv · {share}%</span>
+              </div>
+              {extra?.(r)}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function SalesPanel({ row, now }) {
+  const p = row.salesPulse;
+  const t = p?.today;
+  if (!t) {
+    return (
+      <p className="text-sm text-slate-500">
+        {row.sales?.invoicesToday != null ? `${row.sales.invoicesToday} invoices today. ` : ''}
+        Sales amounts show once this client runs a build with the sales pulse.
+      </p>
+    );
+  }
+  const cur = currencyOf(row);
+  const net = Number(t.amount) - Number(p.returns?.amount || 0);
+  const posShare = Number(t.amount) > 0 ? Math.round((Number(t.posAmount) / Number(t.amount)) * 100) : 0;
+  const currentHour = new Date(now).getHours();
+  const tiles = [
+    { label: 'Sales today', value: formatMoney(t.amount, cur), sub: <Delta pct={vsYesterday(row)} /> },
+    { label: 'Invoices', value: t.invoices, sub: `Avg ticket ${formatMoney(t.avgTicket, cur, { decimals: true })}` },
+    { label: 'Last hour', value: formatMoney(t.lastHourAmount, cur), sub: `${t.lastHourInvoices} inv · ${t.last15MinInvoices} in last ${SELLING_WINDOW_MIN} min` },
+    { label: 'Returns', value: formatMoney(p.returns?.amount ?? 0, cur), sub: `${p.returns?.count ?? 0} approved · net ${formatMoney(net, cur)}` },
+    { label: 'POS / back office', value: `${posShare}% POS`, sub: `${formatMoney(t.posAmount, cur)} · ${formatMoney(t.backOfficeAmount, cur)}` },
+    { label: 'Last sale', value: t.lastSaleAt ? sinceLabel(t.lastSaleAt, timeAgo, now) : '—', sub: t.lastSaleAt ? `${formatMoney(t.lastSaleAmount, cur, { decimals: true })} · ${t.lastSaleChannel === 'POS' ? 'POS' : 'Back office'}${t.lastSaleBranch ? ` · ${t.lastSaleBranch}` : ''}` : 'Nothing sold today' },
+  ];
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-6">
+        {tiles.map((tile) => (
+          <div key={tile.label} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{tile.label}</div>
+            <div className="mt-1 truncate text-lg font-semibold tabular-nums text-slate-900">{tile.value}</div>
+            <div className="mt-0.5 truncate text-[11px] text-slate-500">{tile.sub}</div>
+          </div>
+        ))}
+      </div>
+      {(t.drafts > 0 || t.cancelled > 0 || p.truncated) && (
+        <p className="text-xs text-slate-500">
+          {t.drafts > 0 && <>{t.drafts} draft invoice{t.drafts === 1 ? '' : 's'} not counted. </>}
+          {t.cancelled > 0 && <>{t.cancelled} cancelled today. </>}
+          {p.truncated && <>Very busy day: the breakdowns cover the first 20,000 invoices only.</>}
+        </p>
+      )}
+      <div className="grid gap-3 lg:grid-cols-2">
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Today by hour</h4>
+          <Bars series={p.hourly} label={hourLabel} currency={cur} highlight={(pt) => pt.hour === currentHour} />
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
+          <h4 className="mb-2 flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <span>Last 8 days</span>
+            {p.yesterday && <span className="font-normal normal-case tracking-normal text-slate-400">Yesterday {formatMoney(p.yesterday.amount, cur)}</span>}
+          </h4>
+          <Bars series={p.days} label={dayLabel} currency={cur} highlight={(_pt, i) => i === (p.days?.length || 0) - 1} />
+        </div>
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        <BreakdownTable title="By branch" rows={p.byBranch} nameOf={(r) => r.name} currency={cur} total={t.amount} />
+        <BreakdownTable title="By payment" rows={p.byPayment} nameOf={(r) => r.mode} currency={cur} total={t.amount} />
+        <BreakdownTable
+          title="By cashier"
+          rows={p.byCashier}
+          nameOf={(r) => r.fullName ? `${r.fullName} (${r.username})` : r.username || 'Unknown'}
+          currency={cur}
+          total={t.amount}
+          extra={(r) => r.lastSaleAt ? <div className="mt-0.5 text-[11px] text-slate-400">Last sale {sinceLabel(r.lastSaleAt, timeAgo, now)}</div> : null}
+        />
+      </div>
+    </div>
+  );
+}
+
+function SalesOverview({ rows, totals, now, onOpen }) {
+  const leaders = salesLeaders(rows);
+  const hourly = fleetHourly(rows);
+  const currencies = Object.keys(totals?.salesAmount || {});
+  const single = currencies.length === 1 ? currencies[0] : null;
+  const top = Number(salesToday(leaders[0])?.amount || 0);
+  const currentHour = new Date(now).getHours();
+  return (
+    <Card
+      icon={TrendingUp}
+      title="Sales today"
+      subtitle={`${totals?.clientsSoldToday ?? 0} of ${totals?.clientsWithSales ?? 0} reporting clients have sold today · ${totals?.clientsSelling ?? 0} selling right now`}
+    >
+      <div className="grid gap-6 lg:grid-cols-5">
+        <div className="lg:col-span-2">
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">All clients, by hour</h4>
+          {single
+            ? <Bars series={hourly} label={hourLabel} currency={single} height={120} highlight={(p) => p.hour === currentHour} />
+            : <p className="text-sm text-slate-400">{currencies.length > 1 ? 'Clients trade in different currencies; open a client for its hourly line.' : 'No sales reported yet.'}</p>}
+        </div>
+        <div className="lg:col-span-3">
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Leaderboard</h4>
+          {leaders.length === 0 ? (
+            <p className="text-sm text-slate-400">No client has sold anything today yet.</p>
+          ) : (
+            <ol className="space-y-1.5">
+              {leaders.slice(0, 8).map((r, i) => {
+                const t = salesToday(r);
+                return (
+                  <li key={r.tenantId}>
+                    <button type="button" onClick={() => onOpen(r.tenantId)} className="group flex w-full items-center gap-3 rounded-md px-1 py-1 text-left hover:bg-amber-50/60">
+                      <span className="w-4 shrink-0 text-right text-xs tabular-nums text-slate-400">{i + 1}</span>
+                      <span className="w-32 shrink-0 truncate text-sm font-medium text-slate-800 group-hover:underline">{r.name}</span>
+                      <span className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                        <span className="block h-full rounded-full bg-amber-400" style={{ width: `${top > 0 ? Math.max(2, (Number(t.amount) / top) * 100) : 0}%` }} />
+                      </span>
+                      <span className="w-28 shrink-0 text-right text-sm font-semibold tabular-nums text-slate-900">{formatMoney(t.amount, currencyOf(r))}</span>
+                      <span className="hidden w-16 shrink-0 text-right text-xs tabular-nums text-slate-500 sm:inline">{t.invoices} inv</span>
+                      <span className="hidden w-14 shrink-0 text-right text-xs md:inline"><Delta pct={vsYesterday(r)} suffix="" /></span>
+                      <span className="w-14 shrink-0">{r.selling && <SellingPill />}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function downloadCsv(rows) {
+  const blob = new Blob([String.fromCharCode(0xfeff) + clientsCsv(rows)], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `billbull-clients-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function DeviceCard({ d, now }) {
   const ua = describeDevice(d.userAgent);
   return (
@@ -160,6 +384,10 @@ function ClientDetail({ row, now, showEarlier, onToggleEarlier }) {
       )}
       {!isProblem(row) && (
         <>
+          <div>
+            <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Sales today {row.selling && <SellingPill />}</h3>
+            <SalesPanel row={row} now={now} />
+          </div>
           {!fromServer(row) && <div>
             <div className="mb-2 flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Devices</h3>
@@ -189,18 +417,33 @@ function ClientDetail({ row, now, showEarlier, onToggleEarlier }) {
                       <th className="px-3 py-2 font-medium">Branch</th>
                       <th className="px-3 py-2 font-medium">Opened</th>
                       <th className="px-3 py-2 font-medium">Last activity</th>
+                      {row.salesPulse && <th className="px-3 py-2 text-right font-medium">Session sales</th>}
+                      {row.salesPulse && <th className="px-3 py-2 font-medium">Last sale</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {row.openPosSessions.map((s) => (
-                      <tr key={s.id} className="border-b border-slate-50 last:border-0">
-                        <td className="px-3 py-2 font-medium text-slate-800">{s.cashier || '—'}</td>
-                        <td className="px-3 py-2 text-slate-600">{s.counterName || '—'}</td>
-                        <td className="px-3 py-2 text-slate-600">{s.branchName || '—'}</td>
-                        <td className="whitespace-nowrap px-3 py-2 text-slate-600">{timeAgo(s.openedAt, now)}</td>
-                        <td className="whitespace-nowrap px-3 py-2 text-slate-600">{s.lastActivityAt ? timeAgo(s.lastActivityAt, now) : '—'}</td>
-                      </tr>
-                    ))}
+                    {row.openPosSessions.map((s) => {
+                      // A session open since an earlier day with no recent activity is most likely left open by mistake.
+                      const stale = s.openedAt && now - new Date(s.openedAt).getTime() > 16 * 3600_000;
+                      return (
+                        <tr key={s.id} className="border-b border-slate-50 last:border-0">
+                          <td className="px-3 py-2 font-medium text-slate-800">{s.cashier || '—'}</td>
+                          <td className="px-3 py-2 text-slate-600">{s.counterName || '—'}</td>
+                          <td className="px-3 py-2 text-slate-600">{s.branchName || '—'}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-slate-600">
+                            {timeAgo(s.openedAt, now)}
+                            {stale && <Pill className="ml-1.5 bg-amber-50 text-amber-800 ring-amber-200" title="Open for more than 16 hours: probably not closed at day end">Not closed</Pill>}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 text-slate-600">{s.lastActivityAt ? timeAgo(s.lastActivityAt, now) : '—'}</td>
+                          {row.salesPulse && (
+                            <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-800">
+                              {formatMoney(s.salesAmount ?? 0, currencyOf(row))} <span className="text-xs text-slate-400">· {s.salesInvoices ?? 0} inv</span>
+                            </td>
+                          )}
+                          {row.salesPulse && <td className="whitespace-nowrap px-3 py-2 text-slate-600">{s.lastSaleAt ? sinceLabel(s.lastSaleAt, timeAgo, now) : '—'}</td>}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -220,6 +463,7 @@ function ClientDetail({ row, now, showEarlier, onToggleEarlier }) {
 const TABS = [
   { key: 'all', label: 'All' },
   { key: 'online', label: 'Online' },
+  { key: 'selling', label: 'Selling now' },
   { key: 'offline', label: 'Offline' },
   { key: 'problems', label: 'Problems' },
 ];
@@ -286,6 +530,13 @@ export default function LiveClientsPage() {
   const rows = useMemo(() => sortClients(filterClients(clients, { view, query }), sort), [clients, view, query, sort]);
   const counts = useMemo(() => Object.fromEntries(TABS.map((t) => [t.key, filterClients(clients, { view: t.key }).length])), [clients]);
 
+  const openClient = (id) => {
+    setView('all');
+    setQuery('');
+    setExpanded((prev) => new Set(prev).add(id));
+    setTimeout(() => document.getElementById(`client-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  };
+
   const toggle = (set, setter, id) => {
     const next = new Set(set);
     if (next.has(id)) next.delete(id);
@@ -302,7 +553,7 @@ export default function LiveClientsPage() {
       <PageHeader
         icon={Activity}
         title="Who's online"
-        subtitle="Which clients are using BillBull right now. Click a client to see its people and tills. Online means active in the last 3 minutes."
+        subtitle={`Which clients are using BillBull right now and what they are selling. Click a client to see its people, tills and today's sales. Online means active in the last 3 minutes; Selling means a sale in the last ${SELLING_WINDOW_MIN} minutes.`}
         actions={(
           <>
             <span className="text-xs text-slate-500" title={data?.generatedAt}>{data ? `Updated ${clockTime(data.generatedAt)}` : ''}</span>
@@ -310,6 +561,7 @@ export default function LiveClientsPage() {
               <input type="checkbox" className="accent-amber-500" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
               Auto-refresh (30 s)
             </label>
+            <Button variant="secondary" onClick={() => downloadCsv(rows)} disabled={!rows.length} title="Download the clients shown below as a CSV file"><Download className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />Export</Button>
             <Button variant="secondary" onClick={() => load(true)} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</Button>
           </>
         )}
@@ -325,8 +577,18 @@ export default function LiveClientsPage() {
         </StatCard>
         <StatCard icon={Cpu} label="POS tills online" value={`${t.terminalsOnline ?? 0} / ${t.terminalsTotal ?? 0}`} sub="Registered terminals with a heartbeat in the last 3 min" />
         <StatCard icon={Wallet} label="Open till sessions" value={t.openPosSessions ?? 0} sub="Cash sessions open across all clients" />
-        <StatCard icon={Receipt} label="Invoices today" value={t.invoicesToday ?? 0} sub="Sales invoices created since midnight" />
+        <StatCard
+          icon={Receipt}
+          label="Sales today"
+          value={t.clientsWithSales ? formatMoneyMap(t.salesAmount, { compact: true }) : (t.invoicesToday ?? 0)}
+          tone={t.clientsSelling ? 'green' : undefined}
+          sub={t.clientsWithSales
+            ? <>{t.salesInvoices ?? 0} invoices · {t.clientsSelling ?? 0} selling now{fleetChange(t) != null && <> · <Delta pct={fleetChange(t)} /></>}</>
+            : 'Sales invoices created since midnight'}
+        />
       </div>
+
+      {t.clientsWithSales > 0 && <SalesOverview rows={clients} totals={t} now={now} onOpen={openClient} />}
 
       <Card title="Devices online, last 24 hours">
         <ActivityChart history={data?.history || []} />
@@ -365,7 +627,7 @@ export default function LiveClientsPage() {
                 <th className="px-3 py-2 text-right font-medium">People online</th>
                 <th className="px-3 py-2 text-right font-medium">Active today</th>
                 <th className="px-3 py-2 text-right font-medium">Tills</th>
-                <th className="px-3 py-2 text-right font-medium">Invoices today</th>
+                <th className="px-3 py-2 text-right font-medium">Sales today</th>
                 <th className="px-3 py-2 font-medium">Last 24 h</th>
                 <th className="px-3 py-2 font-medium">Last activity</th>
               </tr>
@@ -379,7 +641,7 @@ export default function LiveClientsPage() {
                 const appEntries = Object.entries(r.appsOnline || {});
                 return (
                   <Fragment key={r.tenantId}>
-                    <tr className={cx('cursor-pointer border-b border-slate-100 hover:bg-amber-50/40', open && 'bg-amber-50/30')} onClick={() => toggle(expanded, setExpanded, r.tenantId)}>
+                    <tr id={`client-${r.tenantId}`} className={cx('cursor-pointer border-b border-slate-100 hover:bg-amber-50/40', open && 'bg-amber-50/30')} onClick={() => toggle(expanded, setExpanded, r.tenantId)}>
                       <td className="px-3 py-3 text-slate-400">
                         <svg viewBox="0 0 20 20" className={cx('h-4 w-4 transition-transform', open && 'rotate-90')} fill="currentColor" aria-hidden="true"><path d="M7 5l6 5-6 5V5z" /></svg>
                       </td>
@@ -392,7 +654,7 @@ export default function LiveClientsPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-3 py-3"><ConnectionBadge value={r.connection} /></td>
+                      <td className="px-3 py-3"><div className="flex flex-wrap items-center gap-1"><ConnectionBadge value={r.connection} />{r.selling && <SellingPill />}</div></td>
                       <td className="px-3 py-3 text-right">
                         <div className="font-semibold tabular-nums text-slate-900">{fromServer(r) ? '—' : r.devicesOnline}</div>
                         {appEntries.length > 0 && (
@@ -404,7 +666,16 @@ export default function LiveClientsPage() {
                       <td className="px-3 py-3 text-right tabular-nums">{fromServer(r) ? '—' : r.peopleOnline}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{r.activeToday ?? '—'}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{r.pos ? `${r.pos.terminalsOnline} / ${r.pos.terminalsTotal}` : '—'}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{r.sales?.invoicesToday ?? '—'}</td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">
+                        {salesToday(r) ? (
+                          <>
+                            <div className="font-semibold text-slate-900">{formatMoney(salesToday(r).amount, currencyOf(r))}</div>
+                            <div className="mt-0.5 text-[11px] text-slate-500">{salesToday(r).invoices} inv{vsYesterday(r) != null && <> · <Delta pct={vsYesterday(r)} suffix="" /></>}</div>
+                          </>
+                        ) : (
+                          <span title="Invoice count only: this client's build doesn't report amounts yet">{r.sales?.invoicesToday ?? '—'}{r.sales?.invoicesToday != null && <span className="text-[11px] text-slate-400"> inv</span>}</span>
+                        )}
+                      </td>
                       <td className="px-3 py-3"><Sparkline series={r.history} /></td>
                       <td className="whitespace-nowrap px-3 py-3 text-slate-600">{sinceLabel(r.lastActivityAt, timeAgo, now)}</td>
                     </tr>
