@@ -57,6 +57,14 @@ public class PlatformAgentController {
         this.presenceService = presenceService;
     }
 
+    /** Today's sales aggregates for Who's online (amounts and counts only). */
+    private com.billbull.backend.presence.SalesPulseService salesPulseService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setSalesPulseService(com.billbull.backend.presence.SalesPulseService salesPulseService) {
+        this.salesPulseService = salesPulseService;
+    }
+
     public PlatformAgentController(PlatformHealthService healthService, PlatformStateService stateService,
                                    PlatformSupportService supportService, PlatformAnnouncementService announcementService,
                                    AuditLogService auditLogService, TenantIdentity tenant,
@@ -84,7 +92,16 @@ public class PlatformAgentController {
     @GetMapping("/presence")
     public Map<String, Object> presence(@RequestParam(defaultValue = "180") int onlineWindowSeconds,
                                         @RequestParam(defaultValue = "200") int limit) {
-        return presenceService.snapshot(onlineWindowSeconds, limit);
+        Map<String, Object> out = presenceService.snapshot(onlineWindowSeconds, limit);
+        if (salesPulseService != null) {
+            try {
+                out.put("salesPulse", salesPulseService.snapshot());
+            } catch (RuntimeException e) {
+                // Sales figures are an addition; presence still answers without them.
+                out.put("salesPulse", Map.of("errors", Map.of("salesPulse", e.getClass().getSimpleName())));
+            }
+        }
+        return out;
     }
 
     @GetMapping("/state")

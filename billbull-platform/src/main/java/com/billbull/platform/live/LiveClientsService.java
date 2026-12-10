@@ -138,6 +138,7 @@ public class LiveClientsService {
         Long activeToday = null;
         Object pos = null;
         Object sales = null;
+        Map<String, Object> salesPulse = null;
 
         String connection;
         String error = null;
@@ -176,6 +177,12 @@ public class LiveClientsService {
             if (b.path("openPosSessions").isArray()) sessions.addAll(mapper.convertValue(b.get("openPosSessions"), List.class));
             if (b.has("pos")) pos = mapper.convertValue(b.get("pos"), Map.class);
             if (b.has("sales")) sales = mapper.convertValue(b.get("sales"), Map.class);
+            if (b.path("salesPulse").isObject()) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> p = mapper.convertValue(b.get("salesPulse"), LinkedHashMap.class);
+                salesPulse = p;
+                attachSessionSales(sessions, b.get("salesPulse").path("sessions"));
+            }
             JsonNode errors = b.path("errors");
             if (errors.isObject() && errors.size() > 0) error = "Partial answer: " + errors;
             connection = devicesOnline > 0 ? "ONLINE" : "OFFLINE";
@@ -189,9 +196,28 @@ public class LiveClientsService {
         row.put("lastActivityAt", lastActivity);
         row.put("pos", pos);
         row.put("sales", sales);
+        row.put("salesPulse", salesPulse);
+        row.put("selling", salesPulse != null
+                && salesPulse.get("today") instanceof Map<?, ?> today && longOf(today.get("last15MinInvoices")) > 0);
         row.put("openPosSessions", sessions);
         row.put("devices", devices);
         return row;
+    }
+
+    /** Adds each open till session's own sales (from the sales pulse) to its row in the session list. */
+    @SuppressWarnings("unchecked")
+    static void attachSessionSales(List<Object> sessions, JsonNode pulseSessions) {
+        if (pulseSessions == null || !pulseSessions.isArray() || pulseSessions.isEmpty()) return;
+        Map<Long, JsonNode> byId = new HashMap<>();
+        pulseSessions.forEach(s -> byId.put(s.path("sessionId").asLong(), s));
+        for (Object o : sessions) {
+            if (!(o instanceof Map<?, ?> raw)) continue;
+            Map<String, Object> s = (Map<String, Object>) raw;
+            JsonNode p = s.get("id") instanceof Number n ? byId.get(n.longValue()) : null;
+            s.put("salesInvoices", p == null ? 0L : p.path("invoices").asLong());
+            s.put("salesAmount", p == null ? java.math.BigDecimal.ZERO : p.path("amount").decimalValue());
+            s.put("lastSaleAt", p == null ? null : p.path("lastSaleAt").asText(null));
+        }
     }
 
     /**
@@ -236,6 +262,14 @@ public class LiveClientsService {
         long terminalsOnline = 0;
         long terminalsTotal = 0;
         long invoicesToday = 0;
+        int clientsSelling = 0;
+        int clientsSoldToday = 0;
+        int clientsWithSales = 0;
+        long salesInvoices = 0;
+        // Per currency: clients may not all trade in the same one.
+        Map<String, java.math.BigDecimal> salesAmount = new TreeMap<>();
+        Map<String, java.math.BigDecimal> yesterdaySameTime = new TreeMap<>();
+        Map<String, java.math.BigDecimal> returnsAmount = new TreeMap<>();
         int openSessions = 0;
         int reporting = 0;
         Map<String, Integer> apps = new TreeMap<>();
@@ -251,6 +285,20 @@ public class LiveClientsService {
                 terminalsTotal += longOf(p.get("terminalsTotal"));
             }
             if (r.get("sales") instanceof Map<?, ?> s) invoicesToday += longOf(s.get("invoicesToday"));
+            if (Boolean.TRUE.equals(r.get("selling"))) clientsSelling++;
+            if (r.get("salesPulse") instanceof Map<?, ?> p && p.get("today") instanceof Map<?, ?> today) {
+                String currency = p.get("currency") instanceof String cur && !cur.isBlank() ? cur : "AED";
+                clientsWithSales++;
+                salesInvoices += longOf(today.get("invoices"));
+                if (longOf(today.get("invoices")) > 0) clientsSoldToday++;
+                salesAmount.merge(currency, decimal(today.get("amount")), java.math.BigDecimal::add);
+                if (p.get("yesterday") instanceof Map<?, ?> y) {
+                    yesterdaySameTime.merge(currency, decimal(y.get("sameTimeAmount")), java.math.BigDecimal::add);
+                }
+                if (p.get("returns") instanceof Map<?, ?> ret) {
+                    returnsAmount.merge(currency, decimal(ret.get("amount")), java.math.BigDecimal::add);
+                }
+            }
             openSessions += ((List<?>) r.get("openPosSessions")).size();
             @SuppressWarnings("unchecked")
             Map<String, Integer> a = (Map<String, Integer>) r.get("appsOnline");
@@ -268,7 +316,27 @@ public class LiveClientsService {
         t.put("terminalsTotal", terminalsTotal);
         t.put("openPosSessions", openSessions);
         t.put("invoicesToday", invoicesToday);
+        t.put("clientsSelling", clientsSelling);
+        t.put("clientsSoldToday", clientsSoldToday);
+        t.put("clientsWithSales", clientsWithSales);
+        t.put("salesInvoices", salesInvoices);
+        t.put("salesAmount", salesAmount);
+        t.put("yesterdaySameTimeAmount", yesterdaySameTime);
+        t.put("returnsAmount", returnsAmount);
         return t;
+    }
+
+    static java.math.BigDecimal decimal(Object o) {
+        if (o instanceof java.math.BigDecimal d) return d;
+        if (o instanceof Number n) return new java.math.BigDecimal(n.toString());
+        if (o instanceof String s) {
+            try {
+                return new java.math.BigDecimal(s.trim());
+            } catch (NumberFormatException e) {
+                return java.math.BigDecimal.ZERO;
+            }
+        }
+        return java.math.BigDecimal.ZERO;
     }
 
     /** Per tenant, the most devices seen online in each 15-minute bucket of the last 24 hours. */

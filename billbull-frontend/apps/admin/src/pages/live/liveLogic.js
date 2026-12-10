@@ -72,6 +72,7 @@ export function filterClients(rows, { view = 'all', query = '' } = {}) {
     if (view === 'online' && r.connection !== 'ONLINE') return false;
     if (view === 'offline' && r.connection === 'ONLINE') return false;
     if (view === 'problems' && !isProblem(r)) return false;
+    if (view === 'selling' && !r.selling) return false;
     if (!q) return true;
     if (String(r.name || '').toLowerCase().includes(q) || String(r.code || '').toLowerCase().includes(q)) return true;
     return (r.devices || []).some((d) => deviceMatches(d, q));
@@ -88,6 +89,7 @@ export const SORTS = {
   active: { label: 'Most active', fn: (a, b) => b.devicesOnline - a.devicesOnline || cmpTime(b.lastActivityAt, a.lastActivityAt) || cmpName(a, b) },
   recent: { label: 'Last activity', fn: (a, b) => cmpTime(b.lastActivityAt, a.lastActivityAt) || cmpName(a, b) },
   name: { label: 'Name', fn: (a, b) => cmpName(a, b) },
+  salesAmount: { label: 'Sales today', fn: (a, b) => (Number(b.salesPulse?.today?.amount ?? -1) - Number(a.salesPulse?.today?.amount ?? -1)) || ((b.sales?.invoicesToday ?? -1) - (a.sales?.invoicesToday ?? -1)) || cmpName(a, b) },
   sales: { label: 'Invoices today', fn: (a, b) => (b.sales?.invoicesToday ?? -1) - (a.sales?.invoicesToday ?? -1) || cmpName(a, b) },
 };
 
@@ -132,4 +134,104 @@ export function sparkPoints(series, width, height, pad = 2) {
   return values
     .map((v, i) => `${(pad + i * step).toFixed(1)},${(height - pad - (v / max) * (height - pad * 2)).toFixed(1)}`)
     .join(' ');
+}
+
+// ── Sales pulse ──────────────────────────────────────────────────────────────
+
+/** A client counts as "selling now" when it rang up a sale in the last 15 minutes. */
+export const SELLING_WINDOW_MIN = 15;
+
+/** Today's sales block from the client's agent, or null when its build doesn't report sales yet. */
+export const salesToday = (row) => row?.salesPulse?.today || null;
+
+export const currencyOf = (row) => row?.salesPulse?.currency || 'AED';
+
+const num = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** "AED 12,340" (whole units) or "AED 12,340.50" with decimals: true. */
+export function formatMoney(amount, currency = 'AED', { decimals = false, compact = false } = {}) {
+  if (amount == null || amount === '') return '—';
+  const n = num(amount);
+  const opts = compact && Math.abs(n) >= 100_000
+    ? { notation: 'compact', maximumFractionDigits: 1 }
+    : { minimumFractionDigits: decimals ? 2 : 0, maximumFractionDigits: decimals ? 2 : 0 };
+  return `${currency} ${new Intl.NumberFormat('en-US', opts).format(n)}`;
+}
+
+/** Per-currency totals as one line: "AED 12,340 · OMR 55". */
+export function formatMoneyMap(map, opts) {
+  const entries = Object.entries(map || {});
+  if (entries.length === 0) return '—';
+  return entries.map(([cur, v]) => formatMoney(v, cur, opts)).join(' · ');
+}
+
+/** Percentage change from before to now; null when there is nothing to compare against. */
+export function changePct(now, before) {
+  const a = num(now);
+  const b = num(before);
+  if (b === 0) return a === 0 ? 0 : null;
+  return Math.round(((a - b) / b) * 100);
+}
+
+/** Today against yesterday up to the same time of day. */
+export const vsYesterday = (row) => {
+  const t = salesToday(row);
+  if (!t || !row.salesPulse.yesterday) return null;
+  return changePct(t.amount, row.salesPulse.yesterday.sameTimeAmount);
+};
+
+/** Fleet change vs yesterday at the same time, for the single-currency case only. */
+export function fleetChange(totals) {
+  const now = Object.entries(totals?.salesAmount || {});
+  if (now.length !== 1) return null;
+  const [cur, amount] = now[0];
+  return changePct(amount, totals?.yesterdaySameTimeAmount?.[cur]);
+}
+
+/** Sums every client's hourly line into one fleet line (same currency assumed per hour bucket). */
+export function fleetHourly(rows) {
+  const out = Array.from({ length: 24 }, (_, hour) => ({ hour, invoices: 0, amount: 0 }));
+  (rows || []).forEach((r) => (r.salesPulse?.hourly || []).forEach((p) => {
+    const slot = out[p.hour];
+    if (!slot) return;
+    slot.invoices += num(p.invoices);
+    slot.amount += num(p.amount);
+  }));
+  return out;
+}
+
+/** Clients that sold anything today, biggest first. */
+export const salesLeaders = (rows) => (rows || [])
+  .filter((r) => num(salesToday(r)?.invoices) > 0)
+  .sort((a, b) => num(salesToday(b).amount) - num(salesToday(a).amount) || cmpName(a, b));
+
+/** Bar heights (0..1) for a series of {amount}. */
+export const barScale = (series) => {
+  const max = Math.max(0, ...(series || []).map((p) => num(p.amount)));
+  return (series || []).map((p) => (max > 0 ? num(p.amount) / max : 0));
+};
+
+const csvCell = (v) => {
+  const s = v == null ? '' : String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** One line per client, for the Export button. */
+export function clientsCsv(rows) {
+  const head = ['Client', 'Code', 'Status', 'Selling now', 'Devices online', 'People online', 'Active today', 'Tills online',
+    'Tills total', 'Open sessions', 'Currency', 'Sales today', 'Invoices today', 'POS sales', 'Back-office sales',
+    'Avg ticket', 'Returns today', 'Yesterday same time', 'Change %', 'Last sale', 'Last activity'];
+  const lines = (rows || []).map((r) => {
+    const t = salesToday(r);
+    const p = r.salesPulse || {};
+    return [r.name, r.code, CONNECTION_LABEL[r.connection] || r.connection, r.selling ? 'yes' : 'no',
+      r.devicesOnline, r.peopleOnline, r.activeToday, r.pos?.terminalsOnline, r.pos?.terminalsTotal,
+      (r.openPosSessions || []).length, t ? currencyOf(r) : '', t?.amount, t?.invoices ?? r.sales?.invoicesToday,
+      t?.posAmount, t?.backOfficeAmount, t?.avgTicket, p.returns?.amount, p.yesterday?.sameTimeAmount,
+      vsYesterday(r), t?.lastSaleAt, r.lastActivityAt].map(csvCell).join(',');
+  });
+  return [head.join(','), ...lines].join('\n');
 }
